@@ -457,8 +457,6 @@ pub struct ProjectConfig {
     /// (decision 103). Sorted, so a listing is stable.
     #[serde(default)]
     pub build_variants: std::collections::BTreeMap<String, BuildVariant>,
-    /// The config file this project was loaded from, set by
-    /// [`Config::load_from_path`]; named in an unknown-build-variant refusal.
     #[serde(skip)]
     pub config_path: Option<PathBuf>,
 }
