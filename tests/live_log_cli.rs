@@ -18,7 +18,7 @@ const IMAGE: &str = "11111111111111111111111111111111111111111111111111111111111
 fn mem_read_answer() -> Value {
     json!({
         "role": "dut", "chip": "nRF54L15", "probe_serial": "000683", "ranges": [{"address": 0x2000_0000u64, "words": [7]}],
-        "halted": true, "halted_us": 12, "found": "running", "left": "running", "halt_count": 1,
+        "halted_us": 12, "found": "running", "left": "running", "halt_count": 1,
     })
 }
 

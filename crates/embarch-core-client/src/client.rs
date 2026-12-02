@@ -1417,10 +1417,6 @@ pub struct MemReadResponse {
     pub chip: String,
     pub probe_serial: String,
     pub ranges: Vec<MemReadRangeResponse>,
-    /// Deprecated (`embarch-core` decision 97; removed after 2026-11-30):
-    /// the core was running and this read halted it, so `false` means "was
-    /// already halted", never "running". Read `found`/`left`.
-    pub halted: bool,
     /// How long this read's own halt lasted; 0 when it was already halted.
     pub halted_us: u64,
     /// The core's state when the request arrived. `None` from a Core older
@@ -5204,7 +5200,8 @@ mod tests {
         let base = serde_json::json!({"role":"dut","chip":"c","probe_serial":"p","ranges":[],"halted":false,"halted_us":0});
         let old: MemReadResponse = serde_json::from_value(base.clone()).unwrap();
         assert!(old.found.is_none() && old.halt_count.is_none());
-        assert!(serde_json::to_value(&old).unwrap().get("found").is_none());
+        let old_json = serde_json::to_value(&old).unwrap();
+        assert!(old_json.get("found").is_none() && old_json.get("halted").is_none());
         let mut new = base;
         new["found"] = "running".into();
         new["left"] = "halted".into();

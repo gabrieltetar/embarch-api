@@ -1242,10 +1242,14 @@ pub(crate) fn mem_read_text(r: &embarch_core_client::MemReadResponse) -> String 
                 .map(move |(i, w)| format!("{:#010x}: {w:#010x}", range.address + 4 * i as u64))
         })
         .collect();
-    out.push(if r.halted {
-        format!("{} ({}): core halted for {} us and let run again", r.role, r.chip, r.halted_us)
-    } else {
-        format!("{} ({}): core was already halted, left halted", r.role, r.chip)
+    out.push(match r.found {
+        Some(embarch_core_client::RunState::Running) => {
+            format!("{} ({}): core halted for {} us and let run again", r.role, r.chip, r.halted_us)
+        }
+        Some(embarch_core_client::RunState::Halted) => {
+            format!("{} ({}): core was already halted, left halted", r.role, r.chip)
+        }
+        None => format!("{} ({}): Core did not say what state it found, this read's own halt {} us", r.role, r.chip, r.halted_us),
     });
     if let (Some(found), Some(left), Some(count)) = (r.found, r.left, r.halt_count) {
         out.push(format!("found {}, left {}, {count} halt(s) in all", run_state(found), run_state(left)));
@@ -2405,7 +2409,7 @@ impl EmbarchApi {
         }
     }
 
-    #[tool(description = "Read 32-bit words of an enrolled target's memory over its debug probe, via embarch-core's POST /live/mem-read (embarch-core decision 81). `ranges` are \"ADDRESS\" or \"ADDRESS:WORDS\" strings, all read under one halt of a running core, which is then let run again: on an STM32G0 sleeping in WFI a running read returns 0 or a stale word, and a halted one is always good. The answer gives the words, `found` and `left` (running|halted: the core's state when the request arrived and when it returned), `halt_count` (every halt the request made, the identity gate's included) and `halted_us` (this read's own halt, microseconds). `halted` is deprecated (removed after 2026-11-30) and `halted: false` means the core was ALREADY halted, never that it was running: read `found`/`left`. Read-only: nothing is written but the halt and the resume. Raw words only; the atlas's reg_read decodes a register by name. Goes through the same board-identity gate as flash and reset.")]
+    #[tool(description = "Read 32-bit words of an enrolled target's memory over its debug probe, via embarch-core's POST /live/mem-read (embarch-core decision 81). `ranges` are \"ADDRESS\" or \"ADDRESS:WORDS\" strings, all read under one halt of a running core, which is then let run again: on an STM32G0 sleeping in WFI a running read returns 0 or a stale word, and a halted one is always good. The answer gives the words, `found` and `left` (running|halted: the core's state when the request arrived and when it returned), `halt_count` (every halt the request made, the identity gate's included) and `halted_us` (this read's own halt, microseconds). Read-only: nothing is written but the halt and the resume. Raw words only; the atlas's reg_read decodes a register by name. Goes through the same board-identity gate as flash and reset.")]
     async fn mem_read(
         &self,
         Parameters(MemReadParams { ranges, role, probe_serial }): Parameters<MemReadParams>,
@@ -3085,9 +3089,17 @@ mod core_state_text_tests {
     fn mem_read_text_names_found_left_and_count() {
         let r: embarch_core_client::MemReadResponse = serde_json::from_value(serde_json::json!({
             "role":"dut","chip":"c","probe_serial":"p","ranges":[{"address":0x4000_0000u64,"words":[1]}],
-            "halted":false,"halted_us":0,"found":"running","left":"running","halt_count":1})).unwrap();
+            "halted_us":12,"found":"running","left":"running","halt_count":1})).unwrap();
         let t = mem_read_text(&r);
+        assert!(t.contains("core halted for 12 us and let run again"), "{t}");
         assert!(t.contains("found running, left running, 1 halt(s) in all"), "{t}");
+        let halted: embarch_core_client::MemReadResponse = serde_json::from_value(serde_json::json!({
+            "role":"dut","chip":"c","probe_serial":"p","ranges":[],
+            "halted_us":0,"found":"halted","left":"halted","halt_count":0})).unwrap();
+        assert!(mem_read_text(&halted).contains("core was already halted, left halted"));
+        let old: embarch_core_client::MemReadResponse = serde_json::from_value(serde_json::json!({
+            "role":"dut","chip":"c","probe_serial":"p","ranges":[],"halted":true,"halted_us":7})).unwrap();
+        assert!(mem_read_text(&old).contains("Core did not say what state it found, this read's own halt 7 us"));
     }
 
     #[test]
