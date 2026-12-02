@@ -17,10 +17,8 @@ use anyhow::{bail, Context, Result};
 use crate::config::Config;
 use embarch_core_client::desk_discovery;
 use serde_json::Value;
-use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 /// The word a project argument uses to mean "this session's desk's".
@@ -124,20 +122,12 @@ fn same_tree(a: &Path, b: &Path) -> bool {
 }
 
 /// A firmware repo's own `embarch/embarch.toml` (what `embarch init`
-/// writes), loaded once per process and kept: the server's own config is one
-/// repo's, and a desk is often another's. Leaked on purpose — a handful of
-/// desks at most, held for the life of the process, so a project borrowed
-/// from one lives as long as any caller needs it.
-fn repo_config(repo: &Path) -> Option<&'static Config> {
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, &'static Config>>> = OnceLock::new();
+/// writes), re-read when the file changes: the server's own config is one
+/// repo's, and a desk is often another's.
+fn repo_config(repo: &Path) -> Option<(&'static Config, PathBuf)> {
     let path = repo.join("embarch").join("embarch.toml");
-    let mut cache = CACHE.get_or_init(Default::default).lock().ok()?;
-    if let Some(c) = cache.get(&path) {
-        return Some(c);
-    }
-    let config: &'static Config = Box::leak(Box::new(Config::load_from_path(&path).ok()?));
-    cache.insert(path, config);
-    Some(config)
+    let config = crate::fresh_config::load(&path, None).ok()?;
+    Some((config, path))
 }
 
 /// The project a name means, and the config it lives in (`None` = the
@@ -145,7 +135,7 @@ fn repo_config(repo: &Path) -> Option<&'static Config> {
 /// session's desk's: a project in the server's config whose `source_path` is the
 /// desk's firmware repo, else one in that repo's own `embarch/embarch.toml`.
 /// Several candidates is an error naming them, never a guess.
-pub fn resolve(config: &Config, name: &str) -> Result<(Option<&'static Config>, String)> {
+pub fn resolve(config: &Config, name: &str) -> Result<(Option<(&'static Config, PathBuf)>, String)> {
     let name = name.trim();
     if !name.is_empty() && name != DESK {
         return Ok((None, name.to_string()));
@@ -155,9 +145,9 @@ pub fn resolve(config: &Config, name: &str) -> Result<(Option<&'static Config>, 
         return Ok((None, n));
     }
     for repo in &repos {
-        if let Some(own) = repo_config(repo) {
+        if let Some((own, path)) = repo_config(repo) {
             if let Some(n) = resolve_in(own, &desk, std::slice::from_ref(repo))? {
-                return Ok((Some(own), n));
+                return Ok((Some((own, path)), n));
             }
         }
     }

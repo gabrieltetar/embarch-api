@@ -8,6 +8,7 @@ mod capacity;
 mod cli;
 mod dev_bench;
 mod dev_bench_link;
+mod fresh_config;
 mod guide;
 mod hil_repo;
 mod hil_run;
@@ -1392,7 +1393,7 @@ async fn async_main() -> Result<()> {
     let keepalive = core.clone();
     tokio::spawn(async move { keepalive.lease_keepalive().await });
 
-    let server = EmbarchApi::new(Arc::new(config), core);
+    let server = EmbarchApi::new(Arc::new(config), core).with_config_path(config_path.clone());
     let running = server
         .serve(rmcp::transport::stdio())
         .await

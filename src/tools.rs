@@ -24,6 +24,7 @@ pub struct EmbarchApi {
     #[allow(dead_code)]
     tool_router: ToolRouter<Self>,
     config: Arc<Config>,
+    config_path: Option<std::path::PathBuf>,
     core: CoreClient,
     build_locks: Arc<BuildLocks>,
 }
@@ -33,17 +34,34 @@ impl EmbarchApi {
         Self {
             tool_router: Self::tool_router(),
             config,
+            config_path: None,
             core,
             build_locks: Arc::new(BuildLocks::new()),
         }
     }
 
+    pub fn with_config_path(mut self, path: std::path::PathBuf) -> Self {
+        self.config_path = Some(path);
+        self
+    }
+
+    fn current_config(&self) -> Result<&Config, McpError> {
+        let Some(path) = &self.config_path else {
+            return Ok(&self.config);
+        };
+        let worktree = std::env::current_dir().ok();
+        crate::fresh_config::load(path, worktree.as_deref())
+            .map_err(|e| McpError::invalid_params(format!("{e:#}"), None))
+    }
+
     /// An empty project or `desk` means this session's desk's firmware repo
     /// (EMB-94).
     fn project(&self, name: &str) -> Result<&ProjectConfig, McpError> {
-        let (own, name) = crate::session_desk::resolve(&self.config, name)
+        let base = self.current_config()?;
+        let (own, name) = crate::session_desk::resolve(base, name)
             .map_err(|e| McpError::invalid_params(format!("{e:#}"), None))?;
-        own.unwrap_or(&self.config)
+        own.map(|(config, _path)| config)
+            .unwrap_or(base)
             .project(&name)
             .map_err(|e| McpError::invalid_params(e.to_string(), None))
     }

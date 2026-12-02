@@ -493,7 +493,7 @@ async fn run_command(command: Commands, json: bool, config: Arc<Config>, core: C
 /// `desk` names this session's desk's firmware repo (EMB-94).
 fn lookup_project<'a>(config: &'a Config, name: &str) -> Result<&'a ProjectConfig, String> {
     let (own, name) = crate::session_desk::resolve(config, name).map_err(|e| format!("{e:#}"))?;
-    own.unwrap_or(config).project(&name).map_err(|e| e.to_string())
+    own.map(|(config, _path)| config).unwrap_or(config).project(&name).map_err(|e| e.to_string())
 }
 
 impl TargetSelection {

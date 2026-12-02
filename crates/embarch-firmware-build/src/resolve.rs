@@ -175,9 +175,14 @@ fn chosen_variant<'p>(project: &'p ProjectConfig, choice: BuildChoice<'_>) -> Re
         Some((key, variant)) => Ok(Some((key.as_str(), variant))),
         None => {
             let known: Vec<&str> = project.build_variants.keys().map(String::as_str).collect();
+            let read = project
+                .config_path
+                .as_ref()
+                .map(|path| format!(" in {}", path.display()))
+                .unwrap_or_default();
             anyhow::bail!(
-                "project '{}' has no build variant '{name}' (configured: {}; \"{DEFAULT_BUILD_VARIANT}\" is the \
-                 build with none)",
+                "project '{}' has no build variant '{name}' (configured{read}: {}; \"{DEFAULT_BUILD_VARIANT}\" is \
+                 the build with none)",
                 project.name,
                 if known.is_empty() { "none".to_string() } else { known.join(", ") },
             )

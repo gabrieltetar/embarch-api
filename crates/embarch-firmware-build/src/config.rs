@@ -457,6 +457,10 @@ pub struct ProjectConfig {
     /// (decision 103). Sorted, so a listing is stable.
     #[serde(default)]
     pub build_variants: std::collections::BTreeMap<String, BuildVariant>,
+    /// The config file this project was loaded from, set by
+    /// [`Config::load_from_path`]; named in an unknown-build-variant refusal.
+    #[serde(skip)]
+    pub config_path: Option<PathBuf>,
 }
 
 impl ProjectConfig {
@@ -603,8 +607,11 @@ impl Config {
     pub fn load_from_path(path: &Path) -> Result<Config> {
         let raw = std::fs::read_to_string(path)
             .with_context(|| format!("failed to read config file at {}", path.display()))?;
-        let config: Config = toml::from_str(&raw)
+        let mut config: Config = toml::from_str(&raw)
             .with_context(|| format!("failed to parse config file at {}", path.display()))?;
+        for project in &mut config.projects {
+            project.config_path = Some(path.to_path_buf());
+        }
         config.validate()?;
         Ok(config)
     }
