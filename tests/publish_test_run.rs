@@ -320,3 +320,33 @@ async fn a_swept_test_run_with_no_earlier_zip_refuses_and_writes_nothing() {
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
     assert!(!mock.requests().iter().any(|r| r.method == "PUT"));
 }
+
+#[tokio::test]
+async fn a_409_naming_the_later_run_of_a_pair_is_shown_without_restoring_files() {
+    let dir = tmp("earlier-of-pair");
+    let req = PublishRequest { run_id: RUN, notes: None, report_typ: None, prose: &[] };
+    let files1 = core_files();
+    let mock1 = MockCore::start(router(&files1)).await;
+    publish::run(&client(mock1.base_url()), Some(&dir), &req, NOW).await.unwrap();
+
+    let mut routes = match router(&files1) {
+        Behavior::Router { routes, .. } => routes,
+        _ => unreachable!(),
+    };
+    for (p, b) in routes.iter_mut() {
+        if p == "/report-data" {
+            *b = Behavior::plain_text_error(
+                409,
+                "Conflict",
+                &format!("run {RUN} was published as the earlier run of the resumed pair published under later-run; publish later-run again instead"),
+            );
+        }
+    }
+    let mock2 = MockCore::start(Behavior::Router { routes, otherwise: Box::new(Behavior::plain_text_error(404, "Not Found", "no such route in the mock")) }).await;
+    let err = publish::run(&client(mock2.base_url()), Some(&dir), &req, NOW + 86_400).await.unwrap_err();
+    let text = format!("{err:#}");
+    assert!(text.contains("later-run") && text.contains("nothing was restored"), "{text}");
+    let reqs = mock2.requests();
+    assert!(!reqs.iter().any(|r| r.method == "PUT"), "{:?}", reqs.iter().map(|r| r.path()).collect::<Vec<_>>());
+    assert_eq!(reqs.iter().filter(|r| r.path().ends_with("/report-data")).count(), 1);
+}

@@ -78,6 +78,18 @@ struct Knobs {
     /// The record carries `observed.mode` (this) and `observed.release`, and the report-data the newer attestation.
     /// "service" has a release object; any other mode a null one.
     release_mode: Option<&'static str>,
+    pair: Option<PairFault>,
+}
+
+const EARLIER: &str = "0123456789abcdef0123456789abcdef";
+
+#[derive(Clone, Copy, PartialEq)]
+enum PairFault {
+    None,
+    ResultVerdict,
+    JudgedByUnknownRun,
+    JudgedByRunWithAnotherVerdict,
+    ResumedRecordHash,
 }
 
 fn release_of(mode: &str) -> Value {
@@ -168,6 +180,27 @@ fn core_files(k: &SigningKey, knobs: Knobs) -> BTreeMap<String, String> {
     f.insert("run.json".into(), run.clone());
     f.insert("result.json".into(), result.to_string());
 
+    let mut pair_files = BTreeMap::new();
+    if let Some(fault) = knobs.pair {
+        let earlier_run = run.replace(RUN, EARLIER);
+        let earlier_verdict = if fault == PairFault::ResultVerdict { "fail" } else { "pass" };
+        let earlier_result = json!({ "run_id": EARLIER, "status": "interrupted", "ended_utc_ms": 3, "smoke_checks": [], "results": [{
+            "test_id": "t1", "bench": "A", "verdict": earlier_verdict, "reason": null, "qualifiers": [], "counts": serde_json::from_str::<Value>(COUNTS).unwrap(),
+            "runs": [{ "verdict": earlier_verdict, "reason": null }], "study_ids": [], "note": null }] }).to_string();
+        let earlier_record = json!({ "_type": "https://in-toto.io/Statement/v1",
+            "subject": [{ "name": "run.json", "digest": { "sha256": sha(earlier_run.as_bytes()) } },
+                        { "name": "result.json", "digest": { "sha256": sha(earlier_result.as_bytes()) } }],
+            "predicateType": "urn:embarch:predicate:test-run:v1",
+            "predicate": { "schema": 1, "run_id": EARLIER, "status": "interrupted", "reason": null, "ended_utc_ms": 3, "unit_key": UNIT,
+                "tests": [{ "test_id": "t1", "bench": "A", "definition_hash": "t1".repeat(32), "requirements": ["R1"], "verdict": "pass", "reason": null,
+                            "note": null, "dut_image": "released", "study_records": [] },
+                          { "test_id": "t2", "bench": "A", "definition_hash": "t2".repeat(32), "requirements": ["R2"], "verdict": null, "reason": "interrupted",
+                            "note": null, "dut_image": null, "study_records": [] }],
+                "observed": { "core": { "version": "0.0.0" }, "call_log": null } } });
+        pair_files.insert(format!("resumed/{EARLIER}/run.json"), earlier_run);
+        pair_files.insert(format!("resumed/{EARLIER}/result.json"), earlier_result);
+        pair_files.insert(format!("resumed/{EARLIER}/test-run.dsse.json"), envelope(k, &earlier_record));
+    }
     let mut tests = vec![
         json!({ "test_id": "t1", "bench": "A", "definition_hash": "t1".repeat(32), "requirements": ["R1"], "verdict": "pass", "reason": null,
                 "note": null, "dut_image": "released", "study_records": [{ "study_id": "s1", "record_sha256": study_record_sha }] }),
@@ -186,6 +219,9 @@ fn core_files(k: &SigningKey, knobs: Knobs) -> BTreeMap<String, String> {
                                        { "test_id": "t3", "status": "not_selected", "reason": "outside the plan" }] },
             "tests": tests, "observed": { "core": { "version": "0.0.0" }, "call_log": null } } });
     let mut test_record = test_record;
+    if knobs.pair.is_some() {
+        test_record["predicate"]["resumes"] = json!(EARLIER);
+    }
     if let Some(mode) = knobs.release_mode {
         test_record["predicate"]["observed"]["mode"] = json!(mode);
         test_record["predicate"]["observed"]["release"] = release_of(mode);
@@ -250,6 +286,23 @@ fn core_files(k: &SigningKey, knobs: Knobs) -> BTreeMap<String, String> {
     let mut rd = rd;
     if let Some(mode) = knobs.release_mode {
         rd["attestation"] = json!({ "label": "person's acts not protected", "core_mode": mode, "release": release_of(mode), "reason": "milestone 1" });
+    }
+    if let Some(fault) = knobs.pair {
+        rd["resumes"] = json!(EARLIER);
+        let recorded = sha(pair_files[&format!("resumed/{EARLIER}/test-run.dsse.json")].as_bytes());
+        let listed = if fault == PairFault::ResumedRecordHash { "0".repeat(64) } else { recorded };
+        rd["resumed_runs"] = json!([{ "run_id": EARLIER, "record_sha256": listed }]);
+        let t1_judge = match fault {
+            PairFault::JudgedByUnknownRun => "ffffffffffffffffffffffffffffffff",
+            PairFault::JudgedByRunWithAnotherVerdict => RUN,
+            _ => EARLIER,
+        };
+        rd["tests"][0]["judged_by_run"] = json!(t1_judge);
+        rd["tests"][1]["judged_by_run"] = json!(RUN);
+        if fault == PairFault::JudgedByRunWithAnotherVerdict {
+            rd["tests"][0]["verdict"] = json!("fail");
+        }
+        f.extend(pair_files);
     }
     f.insert("report-data.json".into(), rd.to_string());
     let st = json!({ "_type": "https://in-toto.io/Statement/v1",
@@ -575,4 +628,85 @@ async fn check_6_reads_a_test_runs_attestation_by_the_signed_records_mode_and_re
         let r = check(&f, &k);
         assert!(problems(&r, 6).contains("attestation.core_attested"), "{}", problems(&r, 6));
     }
+}
+
+fn pair_knobs(fault: PairFault) -> Knobs {
+    Knobs { pair: Some(fault), ..Knobs::default() }
+}
+
+fn check_3(r: &Report) -> &verify::Check {
+    r.checks.iter().find(|c| c.id == 3).unwrap()
+}
+
+#[tokio::test]
+async fn a_resumed_pairs_zip_passes_the_signature_manifest_and_pair_checks() {
+    let k = key(7);
+    let files = published(&k, pair_knobs(PairFault::None)).await;
+    for name in ["run.json", "result.json", "test-run.dsse.json"] {
+        assert!(files.contains_key(&format!("resumed/{EARLIER}/{name}")), "{name}");
+    }
+    let r = check(&files, &k);
+    assert_eq!(status(&r, 0), Status::Pass, "{}", dump(&r));
+    assert_eq!(status(&r, 1), Status::Pass, "{}", dump(&r));
+    assert_ne!(status(&r, 3), Status::Fail, "{}", dump(&r));
+    assert!(check_3(&r).compared.iter().any(|l| l.contains("the resumed pair: 1 earlier runs' records") && l.contains("2 tests' judged_by_run")), "{:?}", check_3(&r).compared);
+    assert!(r.checks.iter().find(|c| c.id == 0).unwrap().compared.iter().any(|l| l.contains("1 earlier runs' records under resumed/")));
+}
+
+#[tokio::test]
+async fn an_earlier_runs_result_json_that_disagrees_with_its_record_fails_naming_the_file() {
+    let k = key(7);
+    let files = published(&k, pair_knobs(PairFault::ResultVerdict)).await;
+    let r = check(&files, &k);
+    assert_eq!(status(&r, 3), Status::Fail, "{}", dump(&r));
+    assert!(problems(&r, 3).contains(&format!("resumed/{EARLIER}/result.json")), "{}", problems(&r, 3));
+}
+
+#[tokio::test]
+async fn a_judged_by_run_with_no_record_in_the_zip_fails_naming_the_test() {
+    let k = key(7);
+    let files = published(&k, pair_knobs(PairFault::JudgedByUnknownRun)).await;
+    let r = check(&files, &k);
+    assert_eq!(status(&r, 3), Status::Fail, "{}", dump(&r));
+    assert!(problems(&r, 3).contains("test t1 is judged by run ffffffffffffffffffffffffffffffff, which has no record in the zip"), "{}", problems(&r, 3));
+}
+
+#[tokio::test]
+async fn a_judged_by_run_whose_record_says_another_verdict_fails() {
+    let k = key(7);
+    let files = published(&k, pair_knobs(PairFault::JudgedByRunWithAnotherVerdict)).await;
+    let r = check(&files, &k);
+    assert_eq!(status(&r, 3), Status::Fail, "{}", dump(&r));
+    assert!(problems(&r, 3).contains("test t1") && problems(&r, 3).contains("which it names as its judge"), "{}", problems(&r, 3));
+}
+
+#[tokio::test]
+async fn a_resumed_runs_record_that_resumed_runs_does_not_hash_fails_naming_the_file() {
+    let k = key(7);
+    let files = published(&k, pair_knobs(PairFault::ResumedRecordHash)).await;
+    let r = check(&files, &k);
+    assert_eq!(status(&r, 3), Status::Fail, "{}", dump(&r));
+    assert!(problems(&r, 3).contains(&format!("resumed/{EARLIER}/test-run.dsse.json")), "{}", problems(&r, 3));
+}
+
+#[tokio::test]
+async fn an_earlier_runs_file_altered_after_signing_fails_the_check_that_names_it() {
+    let k = key(7);
+    let mut files = published(&k, pair_knobs(PairFault::None)).await;
+    files.get_mut(&format!("resumed/{EARLIER}/result.json")).unwrap().push(b' ');
+    let r = check(&files, &k);
+    assert_eq!(status(&r, 0), Status::Fail, "{}", dump(&r));
+    assert_eq!(status(&r, 1), Status::Fail, "{}", dump(&r));
+    assert!(problems(&r, 0).contains(&format!("resumed/{EARLIER}/result.json")), "{}", problems(&r, 0));
+    assert!(problems(&r, 1).contains(&format!("resumed/{EARLIER}/result.json")), "{}", problems(&r, 1));
+}
+
+#[tokio::test]
+async fn a_pairs_zip_stripped_of_its_earlier_run_fails() {
+    let k = key(7);
+    let mut files = published(&k, pair_knobs(PairFault::None)).await;
+    files.retain(|n, _| !n.starts_with("resumed/"));
+    let r = check(&files, &k);
+    assert_eq!(status(&r, 3), Status::Fail, "{}", dump(&r));
+    assert!(problems(&r, 3).contains("report-data.json's resumed_runs names"), "{}", problems(&r, 3));
 }

@@ -322,7 +322,7 @@ pub fn appendix_source(rd: &Value, pins: &RunPins) -> String {
     }
     d.heading(2, "Limits and losses");
     d.para(&format!(
-        "Not carried in this report: the standard's requirement count ({}: Core joins no atlas), a resumed pair published as one.",
+        "Not carried in this report: the standard's requirement count ({}: Core joins no atlas).",
         at(rd, "/standard/requirement_count")
     ));
     d.heading(2, "Hash manifest");
@@ -354,6 +354,13 @@ fn study_ids_of(rd: &Value) -> Vec<String> {
     ids
 }
 
+const EARLIER_RUN_OF_PAIR_REFUSAL: &str = "as the earlier run of the resumed pair published under";
+
+fn is_earlier_run_of_published_pair(e: &anyhow::Error) -> bool {
+    let text = format!("{e:#}");
+    text.contains("409") && text.contains(EARLIER_RUN_OF_PAIR_REFUSAL)
+}
+
 /// Runs a Test run's publish. `folder` and `now_unix` are the Study's.
 pub async fn run(core: &CoreClient, folder: &Path, req: &PublishRequest<'_>, now_unix: i64) -> Result<PublishOutcome> {
     if req.notes.is_some_and(|n| !n.trim().is_empty()) || !req.prose.is_empty() || req.report_typ.is_some() {
@@ -363,6 +370,9 @@ pub async fn run(core: &CoreClient, folder: &Path, req: &PublishRequest<'_>, now
 
     let rd = match core.test_report_data(run_id).await {
         Ok(rd) => rd,
+        Err(e) if is_earlier_run_of_published_pair(&e) => {
+            return Err(e.context("Core refused the Test run's report-data: the run was published as the earlier run of a resumed pair, so publish the later run instead; nothing was restored"));
+        }
         Err(e) if format!("{e:#}").contains("409") => {
             let earlier = earlier_zips(folder, run_id);
             let Some(z) = earlier.iter().max_by_key(|z| z.revision) else {

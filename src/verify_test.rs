@@ -38,6 +38,7 @@ const RESULT_NAME: &str = "result.json";
 const REPORT_DATA_ENVELOPE: &str = "report-data.dsse.json";
 const STUDY_RECORD: &str = "record.dsse.json";
 const STUDIES: &str = "studies/";
+const RESUMED: &str = "resumed/";
 /// The statement every Test report carries (`embarch-core`'s `FIXED_STATEMENT`); a copy.
 const NO_ATLAS: &str = "no atlas was joined: the standard's own requirement count is absent";
 /// More distinct signals of unknown target than this are not enumerated.
@@ -61,6 +62,10 @@ fn study_ids(files: &Files) -> BTreeSet<String> {
     files.keys().filter_map(|n| n.strip_prefix(STUDIES)?.split_once('/').map(|(id, _)| id.to_string())).collect()
 }
 
+fn resumed_ids(files: &Files) -> BTreeSet<String> {
+    files.keys().filter_map(|n| n.strip_prefix(RESUMED)?.split_once('/').map(|(id, _)| id.to_string())).collect()
+}
+
 fn worst(into: &mut Check, from: Check, prefix: &str) {
     for l in from.compared {
         into.compared.push(format!("{prefix}{l}"));
@@ -78,7 +83,7 @@ fn worst(into: &mut Check, from: Check, prefix: &str) {
 /// The checks of a Test run's zip, 0 to 9.
 pub fn checks(files: &Files, key: &VerifyingKey, fingerprint: &str, attested: bool) -> Vec<Check> {
     let mut out = Vec::new();
-    let (c0, manifest, record, study_records) = check_signatures(files, key, fingerprint, attested);
+    let (c0, manifest, record, study_records, earlier) = check_signatures(files, key, fingerprint, attested);
     out.push(c0);
     out.push(check_manifest(files, manifest.as_ref(), TEST_RECORD_NAME));
 
@@ -98,7 +103,8 @@ pub fn checks(files: &Files, key: &VerifyingKey, fingerprint: &str, attested: bo
         })
         .collect();
 
-    let z = Zip::new(files, manifest.as_ref(), record.as_ref(), studies, fingerprint);
+    let mut z = Zip::new(files, manifest.as_ref(), record.as_ref(), studies, fingerprint);
+    z.earlier = earlier;
 
     let mut c2 = Check::new(2, "the measurements");
     for (id, s) in &z.studies {
@@ -122,6 +128,7 @@ pub fn checks(files: &Files, key: &VerifyingKey, fingerprint: &str, attested: bo
         check_labels(&z, &derived, &mut c5);
         check_report_claims(&z, &derived, &mut c6);
     }
+    check_resumed(&z, &mut c3);
     out.push(c3);
     let mut c4 = crate::verify_report::check_pdf_text(files);
     let regenerated = |what: &str| c6.compared.iter().any(|l| l.starts_with(what));
@@ -144,7 +151,9 @@ pub fn checks(files: &Files, key: &VerifyingKey, fingerprint: &str, attested: bo
 
 // ---- check 0 -----------------------------------------------------------------
 
-fn check_signatures(files: &Files, key: &VerifyingKey, fingerprint: &str, attested: bool) -> (Check, Option<Value>, Option<Value>, BTreeMap<String, Value>) {
+type Signatures = (Check, Option<Value>, Option<Value>, BTreeMap<String, Value>, BTreeMap<String, Value>);
+
+fn check_signatures(files: &Files, key: &VerifyingKey, fingerprint: &str, attested: bool) -> Signatures {
     let mut c = Check::new(0, "the signatures");
     let open = |name: &str, c: &mut Check| -> Option<Value> {
         let Some(bytes) = files.get(name) else {
@@ -191,6 +200,46 @@ fn check_signatures(files: &Files, key: &VerifyingKey, fingerprint: &str, attest
         c.compared.push(format!("the Test run's record's {} subjects hash to the zip's files; run.json is one", subs.len()));
     }
     let run_sha = files.get(RUN_JSON_NAME).map(|b| sha(b));
+    let mut earlier = BTreeMap::new();
+    let mut study_owner: BTreeMap<String, String> = BTreeMap::new();
+    for id in resumed_ids(files) {
+        let dir = format!("{RESUMED}{id}/");
+        let rname = format!("{dir}{TEST_RECORD_NAME}");
+        let Some(st) = open(&rname, &mut c) else { continue };
+        let subs = subjects(&st);
+        for (name, digest) in &subs {
+            match files.get(&format!("{dir}{name}")) {
+                None => c.fail(format!("{rname} names {name}, which the zip lacks as {dir}{name}")),
+                Some(b) if &sha(b) != digest => c.fail(format!("{dir}{name} does not match the digest {rname} holds")),
+                _ => {}
+            }
+        }
+        for name in [RUN_JSON_NAME, RESULT_NAME] {
+            if files.contains_key(&format!("{dir}{name}")) && !subs.contains_key(name) {
+                c.fail(format!("{dir}{name} is not a subject of {rname}"));
+            }
+        }
+        if !files.contains_key(&format!("{dir}{RUN_JSON_NAME}")) {
+            c.fail(format!("{dir}{RUN_JSON_NAME} is not in the zip"));
+        }
+        if st["predicate"]["run_id"].as_str() != Some(id.as_str()) {
+            c.fail(format!("{rname} is the record of run {}, not of {id}", st["predicate"]["run_id"]));
+        }
+        for t in st["predicate"]["tests"].as_array().into_iter().flatten() {
+            for s in t["study_records"].as_array().into_iter().flatten() {
+                let sid = s["study_id"].as_str().unwrap_or("");
+                study_owner.insert(sid.to_string(), id.clone());
+                let have = files.get(&format!("{STUDIES}{sid}/{STUDY_RECORD}")).map(|b| sha(b));
+                if have.is_none() || s["record_sha256"].as_str() != have.as_deref() {
+                    c.fail(format!("test {}: study {sid}'s record is not the file {rname} names", t["test_id"].as_str().unwrap_or("")));
+                }
+            }
+        }
+        earlier.insert(id, st);
+    }
+    if !earlier.is_empty() {
+        c.compared.push(format!("{} earlier runs' records under resumed/, each signed, each signing its run.json and result.json, each naming its study records with their hashes", earlier.len()));
+    }
     let mut study_records = BTreeMap::new();
     for id in study_ids(files) {
         let dir = format!("{STUDIES}{id}/");
@@ -199,7 +248,11 @@ fn check_signatures(files: &Files, key: &VerifyingKey, fingerprint: &str, attest
         let subs = subjects(&st);
         for (name, digest) in &subs {
             if name == RUN_JSON_NAME {
-                if Some(digest) != run_sha.as_ref() {
+                let own_run_sha = match study_owner.get(&id) {
+                    Some(owner) => files.get(&format!("{RESUMED}{owner}/{RUN_JSON_NAME}")).map(|b| sha(b)),
+                    None => run_sha.clone(),
+                };
+                if Some(digest) != own_run_sha.as_ref() {
                     c.fail(format!("{rname}: its run.json is not this zip's run.json: the study run belongs to another run"));
                 }
                 continue;
@@ -234,7 +287,7 @@ fn check_signatures(files: &Files, key: &VerifyingKey, fingerprint: &str, attest
             }
         }
         for id in study_ids(files) {
-            if !listed.contains(&id) {
+            if !listed.contains(&id) && !study_owner.contains_key(&id) {
                 c.fail(format!("studies/{id}/ is in the zip and no test of the Test run's record names it"));
             }
         }
@@ -243,7 +296,7 @@ fn check_signatures(files: &Files, key: &VerifyingKey, fingerprint: &str, attest
     if c.status != Status::Fail {
         c.compared.push(if attested { "the key is the attested fingerprint the reader gave".into() } else { crate::verify::UNATTESTED.to_string() });
     }
-    (c, manifest, record, study_records)
+    (c, manifest, record, study_records, earlier)
 }
 
 // ---- the zip, read once ------------------------------------------------------
@@ -260,6 +313,7 @@ struct Zip<'a> {
     rd: Value,
     lines: Result<Vec<Value>, String>,
     rules: Result<Rules, String>,
+    earlier: BTreeMap<String, Value>,
 }
 
 impl<'a> Zip<'a> {
@@ -289,6 +343,7 @@ impl<'a> Zip<'a> {
             rd,
             lines: segment_lines(files).map_err(|e| format!("{e:#}")),
             rules,
+            earlier: BTreeMap::new(),
         }
     }
 
@@ -314,6 +369,101 @@ impl<'a> Zip<'a> {
     fn lines(&self) -> &[Value] {
         self.lines.as_deref().unwrap_or(&[])
     }
+}
+
+// ---- a resumed pair ----------------------------------------------------------
+
+fn record_entry<'a>(record: &'a Value, test_id: &str) -> Option<&'a Value> {
+    record["predicate"]["tests"].as_array()?.iter().find(|t| t["test_id"] == test_id)
+}
+
+fn check_resumed(z: &Zip, c: &mut Check) {
+    let present = resumed_ids(z.files);
+    let predicate_resumes = z.predicate()["resumes"].as_str().or_else(|| z.run_value["resumes"].as_str());
+    let listed = z.rd["resumed_runs"].as_array();
+    if predicate_resumes.is_none() && present.is_empty() && listed.is_none() && z.rd["tests"].as_array().is_none_or(|ts| ts.iter().all(|t| t["judged_by_run"].is_null())) {
+        return;
+    }
+    let Some(own_run) = z.rd["run_id"].as_str().or(z.predicate()["run_id"].as_str()) else { return };
+    if predicate_resumes.is_none() {
+        c.fail("the zip carries resumed-pair data (resumed/ files, resumed_runs or judged_by_run) and the Test run's record names no run it resumes".into());
+        return;
+    }
+    let listed_ids: BTreeMap<&str, &str> = listed
+        .into_iter()
+        .flatten()
+        .filter_map(|r| Some((r["run_id"].as_str()?, r["record_sha256"].as_str()?)))
+        .collect();
+    if listed.is_none() {
+        c.partial(format!("report-data.json has no resumed_runs and the run resumes {}: the zip predates pair publishing, so the earlier run is not checked", predicate_resumes.unwrap_or("")));
+        return;
+    }
+    if let Some(first) = predicate_resumes.filter(|r| !present.contains(*r)) {
+        c.fail(format!("the Test run's record resumes {first}, and the zip holds no resumed/{first}/ files"));
+    }
+    for id in &present {
+        match listed_ids.get(id.as_str()) {
+            None => c.fail(format!("resumed/{id}/ is in the zip and report-data.json's resumed_runs does not name it")),
+            Some(want) => {
+                let have = z.files.get(&format!("{RESUMED}{id}/{TEST_RECORD_NAME}")).map(|b| sha(b));
+                if have.as_deref() != Some(*want) {
+                    c.fail(format!("{RESUMED}{id}/{TEST_RECORD_NAME} is not the record report-data.json's resumed_runs names for {id}"));
+                }
+            }
+        }
+    }
+    for id in listed_ids.keys().filter(|id| !present.contains(**id)) {
+        c.fail(format!("report-data.json's resumed_runs names {id}, and the zip holds no resumed/{id}/ files"));
+    }
+    for (id, record) in &z.earlier {
+        if let Some(prior) = record["predicate"]["resumes"].as_str() {
+            if !present.contains(prior) {
+                c.fail(format!("{RESUMED}{id}/{TEST_RECORD_NAME} resumes {prior}, and the zip holds no resumed/{prior}/ files"));
+            }
+        }
+        if record["predicate"]["status"] != "interrupted" {
+            c.fail(format!("{RESUMED}{id}/{TEST_RECORD_NAME}: the run ended {}, not interrupted, so it cannot have been resumed", record["predicate"]["status"]));
+        }
+        let result_name = format!("{RESUMED}{id}/{RESULT_NAME}");
+        let result = json_of(z.files, &result_name);
+        for t in record["predicate"]["tests"].as_array().into_iter().flatten().filter(|t| !t["verdict"].is_null()) {
+            let test_id = t["test_id"].as_str().unwrap_or("");
+            let res = result.as_ref().and_then(|r| r["results"].as_array()).and_then(|a| a.iter().find(|r| r["test_id"] == test_id));
+            match res {
+                None => c.fail(format!("{result_name} holds no result for test {test_id}, which {RESUMED}{id}/{TEST_RECORD_NAME} gives {}", t["verdict"])),
+                Some(r) if r["verdict"] != t["verdict"] || r["reason"] != t["reason"] => c.fail(format!(
+                    "{result_name}: test {test_id} is {} / {}, and {RESUMED}{id}/{TEST_RECORD_NAME} says {} / {}",
+                    r["verdict"], r["reason"], t["verdict"], t["reason"]
+                )),
+                _ => {}
+            }
+        }
+    }
+    let mut judged = 0usize;
+    for t in z.rd["tests"].as_array().into_iter().flatten() {
+        let test_id = t["test_id"].as_str().unwrap_or("");
+        let Some(by) = t["judged_by_run"].as_str() else {
+            c.fail(format!("report-data.json: test {test_id} has no judged_by_run, and the run resumes {}", predicate_resumes.unwrap_or("")));
+            continue;
+        };
+        let record = if by == own_run { z.record } else { z.earlier.get(by) };
+        let Some(record) = record else {
+            c.fail(format!("report-data.json: test {test_id} is judged by run {by}, which has no record in the zip"));
+            continue;
+        };
+        match record_entry(record, test_id) {
+            Some(e) if e["verdict"] == t["verdict"] && e["reason"] == t["reason"] => judged += 1,
+            Some(e) => c.fail(format!(
+                "report-data.json: test {test_id} is {} / {}, and the record of run {by}, which it names as its judge, says {} / {}",
+                t["verdict"], t["reason"], e["verdict"], e["reason"]
+            )),
+            None => c.fail(format!("report-data.json: test {test_id} is judged by run {by}, whose record has no entry for it")),
+        }
+    }
+    c.compared.push(format!(
+        "the resumed pair: {} earlier runs' records against resumed_runs' hashes, each earlier result.json against its record, and {judged} tests' judged_by_run against the record it names; the verdicts of a resumed run are not recomputed",
+        z.earlier.len()
+    ));
 }
 
 // ---- recomputing a run's verdict ---------------------------------------------
