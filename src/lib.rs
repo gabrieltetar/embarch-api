@@ -34,7 +34,7 @@ pub mod audio_export;
 pub mod core_key;
 
 /// The confined writer for the person's `embarch/` folder (decision 132). In the
-/// library so `tests/` can reach it; `person mirror` is its caller.
+/// library so `tests/` can reach it.
 pub mod person_writer;
 
 pub use embarch_firmware_build::build;

@@ -157,7 +157,6 @@ fn resolve(kind: Kind, name: &str) -> Result<Target> {
     }
 }
 
-/// The path below `embarch/` a write of `kind` and `name` would land at, or the writer's refusal of the name.
 pub fn relative_path(kind: Kind, name: &str) -> Result<String> {
     let t = resolve(kind, name)?;
     Ok(format!("{}/{}", t.folders.join("/"), t.file))

@@ -3747,10 +3747,6 @@ impl CoreClient {
         self.send(self.client.post(url).json(body), self.status_timeout).await
     }
 
-    /// `GET /definitions` — every kept definition and every study a run kept, one entry
-    /// per hash, oldest first: `[{hash, kind, name, scope, time, run_ids}]`
-    /// (`embarch-core` decision 167). `kind` narrows it; an unknown kind is Core's `400`.
-    /// Either token may list.
     pub async fn definitions(&self, kind: Option<&str>) -> Result<serde_json::Value> {
         let url = format!("{}/definitions", self.base_url().await?);
         let mut query: Vec<(&str, &str)> = Vec::new();
