@@ -11,9 +11,12 @@
 //! `ihex`): no shell `zip`, no scripting language, so it works on a machine
 //! with neither.
 //!
-//! **Where the partition addresses come from.** The build's own
-//! `zephyr/zephyr.dts` (the devicetree the build compiled), never a constant
-//! here: the node labelled `mcuboot` is the bootloader and the one labelled
+//! **Where the partition addresses come from.** The build's own files, never a
+//! constant here. A build that used the Partition Manager has a
+//! `partitions.yml`, which owns the layout: its `mcuboot` entry is the
+//! bootloader and its `mcuboot_primary` (or `app`) entry the application. Any
+//! other build is read from `zephyr/zephyr.dts` (the devicetree the build
+//! compiled): the node labelled `mcuboot` is the bootloader and the one labelled
 //! `image-0` is the application slot, Zephyr's own labels for them. A
 //! partition's address is its `reg` offset plus the unit address of the flash
 //! node that holds it, with 32-bit cells.
@@ -289,12 +292,63 @@ fn dts_files(artifact: &Path, build_dir: &Path) -> Vec<PathBuf> {
     files
 }
 
+const PARTITIONS_YML: &str = "partitions.yml";
+const PM_APP_KEYS: [&str; 2] = ["mcuboot_primary", "app"];
+
+fn yaml_number(v: &serde_yaml::Value) -> Option<u64> {
+    match v {
+        serde_yaml::Value::Number(n) => n.as_u64(),
+        serde_yaml::Value::String(s) => parse_cell(s),
+        _ => None,
+    }
+}
+
+fn pm_partition(map: &serde_yaml::Mapping, key: &str, label: &str) -> Option<Partition> {
+    let entry = map.get(key)?;
+    Some(Partition {
+        label: label.to_string(),
+        address: yaml_number(entry.get("address")?)?,
+        size: yaml_number(entry.get("size")?)?,
+    })
+}
+
+pub fn parse_pm_partitions(yml: &str) -> Option<(Partition, Partition)> {
+    let value: serde_yaml::Value = serde_yaml::from_str(yml).ok()?;
+    let map = value.as_mapping()?;
+    let boot = pm_partition(map, BOOTLOADER_LABEL, BOOTLOADER_LABEL)?;
+    let app = PM_APP_KEYS.iter().find_map(|k| pm_partition(map, k, k))?;
+    Some((boot, app))
+}
+
+fn partitions_ymls(artifact: &Path, build_dir: &Path) -> Vec<PathBuf> {
+    let mut files = vec![
+        build_dir.join(PARTITIONS_YML),
+        build_dir.join("zephyr").join(PARTITIONS_YML),
+        artifact.parent().unwrap_or(Path::new("")).join(PARTITIONS_YML),
+    ];
+    if let Ok(entries) = std::fs::read_dir(build_dir) {
+        let mut dirs: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        dirs.sort();
+        files.extend(dirs.into_iter().map(|d| d.join(PARTITIONS_YML)));
+    }
+    let mut seen = Vec::new();
+    files.retain(|f| f.is_file() && !seen.contains(f) && {
+        seen.push(f.clone());
+        true
+    });
+    files
+}
+
 /// The bootloader's and the application slot's partitions, out of the build.
 pub fn build_partitions(artifact: &Path, build_dir: &Path) -> Result<(Partition, Partition)> {
-    let files = dts_files(artifact, build_dir);
-    if files.is_empty() {
-        bail!("the build left no zephyr.dts under {}: no partition table to check the hex against", build_dir.display());
+    let ymls = partitions_ymls(artifact, build_dir);
+    for f in &ymls {
+        let yml = std::fs::read_to_string(f).with_context(|| format!("reading {}", f.display()))?;
+        if let Some(found) = parse_pm_partitions(&yml) {
+            return Ok(found);
+        }
     }
+    let files = dts_files(artifact, build_dir);
     for f in &files {
         let parts = parse_partitions(&std::fs::read_to_string(f).with_context(|| format!("reading {}", f.display()))?);
         let find = |label: &str| parts.iter().find(|p| p.label == label).cloned();
@@ -302,9 +356,20 @@ pub fn build_partitions(artifact: &Path, build_dir: &Path) -> Result<(Partition,
             return Ok((b, a));
         }
     }
+    let list = |fs: &[PathBuf]| {
+        if fs.is_empty() {
+            "none found".to_string()
+        } else {
+            fs.iter().map(|f| f.display().to_string()).collect::<Vec<_>>().join(", ")
+        }
+    };
     bail!(
-        "no zephyr.dts in the build defines both a '{BOOTLOADER_LABEL}' and an '{APP_SLOT_LABEL}' partition: \
-         this is not an MCUboot build a bundle can check"
+        "no partition table in the build names a '{BOOTLOADER_LABEL}' partition and an application partition \
+         ('{APP_SLOT_LABEL}' in a zephyr.dts, or {} in a {PARTITIONS_YML}), so this is not an MCUboot build a bundle can check; \
+         looked in {PARTITIONS_YML}: {}; zephyr.dts: {}",
+        PM_APP_KEYS.join(" or "),
+        list(&ymls),
+        list(&files)
     )
 }
 
@@ -606,6 +671,38 @@ mod tests {
         std::fs::write(root.join("main.c"), "int main;").unwrap();
         assert!(artifact_is_stale(&artifact, &root, &build));
         assert!(artifact_is_stale(&root.join("missing.hex"), &root, &build));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_partition_manager_build_is_read_from_partitions_yml_without_dts_labels() {
+        let root = tmp("pm");
+        let build = root.join("build");
+        std::fs::create_dir_all(build.join("app").join("zephyr")).unwrap();
+        std::fs::create_dir_all(build.join("zephyr")).unwrap();
+        std::fs::write(build.join("app").join("zephyr").join("zephyr.dts"), "/ {\n};\n").unwrap();
+        std::fs::write(
+            build.join("partitions.yml"),
+            "app:\n  address: 0x10000\n  size: 0x1000\nmcuboot:\n  address: 0x0\n  size: 0x10000\nmcuboot_primary:\n  address: 0x10000\n  size: 0x2000\n",
+        )
+        .unwrap();
+        let artifact = build.join("zephyr").join("zephyr.hex");
+        let (b, a) = build_partitions(&artifact, &build).unwrap();
+        assert_eq!((b.address, b.size), (0, 0x10000));
+        assert_eq!((a.label.as_str(), a.address, a.size), ("mcuboot_primary", 0x10000, 0x2000));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_build_with_neither_table_names_the_files_it_looked_in() {
+        let root = tmp("neither");
+        let build = root.join("build");
+        std::fs::create_dir_all(build.join("zephyr")).unwrap();
+        std::fs::write(build.join("partitions.yml"), "app:\n  address: 0x0\n  size: 0x10\n").unwrap();
+        std::fs::write(build.join("zephyr").join("zephyr.dts"), "/ {\n};\n").unwrap();
+        let e = build_partitions(&build.join("zephyr").join("zephyr.hex"), &build).unwrap_err().to_string();
+        assert!(e.contains("partitions.yml") && e.contains("zephyr.dts"), "{e}");
+        assert!(e.contains(&build.join("partitions.yml").display().to_string()), "{e}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
