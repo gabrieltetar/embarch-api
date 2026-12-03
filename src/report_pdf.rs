@@ -18,7 +18,7 @@
 //! come from the caller, Typst's `datetime.today()` is pinned to the same
 //! instant, and fonts are the ones Typst embeds, never the machine's.
 //!
-//! [`plot_ticks`] is the tick algorithm of `hil-pdf.md`; the Typst helper
+//! [`plot_ticks`] is `embarch-study-designer`'s, re-exported; the Typst helper
 //! package (`typst-packages/embarch/report`) carries the same algorithm, and a
 //! test holds the two to each other.
 
@@ -29,6 +29,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+pub use embarch_study_designer::plot_ticks::{plot_ticks, TickError, Ticks, TICK_TARGET};
 use include_dir::{include_dir, Dir};
 use sha2::{Digest, Sha256};
 use typst::diag::{FileError, FileResult};
@@ -403,140 +404,4 @@ pub fn vendored_files() -> Vec<VendoredFile> {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-// ---------------------------------------------------------------------------
-// The plot helper's tick algorithm (`hil-pdf.md`, "The plot helper's tick
-// algorithm"). Linear axes only.
-// ---------------------------------------------------------------------------
-
-/// How many ticks an axis aims for. Assumed (`hil-pdf.md`), not measured.
-pub const TICK_TARGET: u32 = 5;
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Ticks {
-    /// 1, 2 or 5 (0 for a one-tick axis).
-    pub step_mantissa: u8,
-    pub step_exp10: i32,
-    pub first_k: i64,
-    pub last_k: i64,
-    /// Digits after the point in every tick text.
-    pub decimals: usize,
-    pub texts: Vec<String>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum TickError {
-    /// `lo` or `hi` is not finite, or `lo > hi`.
-    Refused,
-    /// The range is too wide for the tick index to be exact.
-    OutOfRange,
-}
-
-/// 10^e for the tick step: exact for `e >= 0`, and for `e < 0` the correctly
-/// rounded `1 / 10^-e`, the same operation the Typst helper performs.
-fn pow10(e: i32) -> f64 {
-    if e >= 0 {
-        10f64.powi(e)
-    } else {
-        1.0 / 10f64.powi(-e)
-    }
-}
-
-fn step_of(m: u8, e: i32) -> f64 {
-    if e >= 0 {
-        f64::from(m) * pow10(e)
-    } else {
-        f64::from(m) / 10f64.powi(-e)
-    }
-}
-
-/// The ticks of an axis whose series span `lo..=hi`.
-pub fn plot_ticks(lo: f64, hi: f64) -> Result<Ticks, TickError> {
-    if !lo.is_finite() || !hi.is_finite() || lo > hi {
-        return Err(TickError::Refused);
-    }
-    if lo == hi {
-        let text = if lo == 0.0 {
-            "0".to_string()
-        } else {
-            format!("{lo}")
-        };
-        let decimals = text.split('.').nth(1).map_or(0, str::len);
-        return Ok(Ticks {
-            step_mantissa: 0,
-            step_exp10: 0,
-            first_k: 0,
-            last_k: 0,
-            decimals,
-            texts: vec![text],
-        });
-    }
-    let raw = (hi - lo) / f64::from(TICK_TARGET - 1);
-    let mut e = raw.log10().floor() as i32;
-    while pow10(e) > raw {
-        e -= 1;
-    }
-    while pow10(e + 1) <= raw {
-        e += 1;
-    }
-    let f = raw / pow10(e);
-    let mut m: u8 = if f < 1.5 {
-        1
-    } else if f < 3.0 {
-        2
-    } else if f < 7.0 {
-        5
-    } else {
-        10
-    };
-    if m == 10 {
-        m = 1;
-        e += 1;
-    }
-    let step = step_of(m, e);
-    if (lo / step).abs() > 1e15 || (hi / step).abs() > 1e15 {
-        return Err(TickError::OutOfRange);
-    }
-    let mut first_k = (lo / step).floor() as i64;
-    while first_k as f64 * step > lo {
-        first_k -= 1;
-    }
-    while (first_k + 1) as f64 * step <= lo {
-        first_k += 1;
-    }
-    let mut last_k = (hi / step).ceil() as i64;
-    while (last_k as f64) * step < hi {
-        last_k += 1;
-    }
-    while ((last_k - 1) as f64) * step >= hi {
-        last_k -= 1;
-    }
-    let decimals = usize::try_from((-e).max(0)).unwrap_or(0);
-    let texts = (first_k..=last_k)
-        .map(|k| tick_text(k * i64::from(m), e, decimals))
-        .collect();
-    Ok(Ticks {
-        step_mantissa: m,
-        step_exp10: e,
-        first_k,
-        last_k,
-        decimals,
-        texts,
-    })
-}
-
-/// `n × 10^e` written with `decimals` digits after the point, by integer
-/// arithmetic; an ASCII `-`, and `-0` written as `0`.
-fn tick_text(n: i64, e: i32, decimals: usize) -> String {
-    let sign = if n < 0 { "-" } else { "" };
-    let a = n.unsigned_abs();
-    if e >= 0 {
-        let v = a * 10u64.pow(e as u32);
-        return format!("{}{v}", if v == 0 { "" } else { sign });
-    }
-    let scale = 10u64.pow(decimals as u32);
-    let (ip, fp) = (a / scale, a % scale);
-    let sign = if a == 0 { "" } else { sign };
-    format!("{sign}{ip}.{fp:0>decimals$}")
 }
