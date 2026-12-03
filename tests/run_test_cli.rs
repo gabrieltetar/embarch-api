@@ -301,8 +301,20 @@ fn no_code_path_in_the_server_or_the_cli_names_the_go() {
                 continue;
             }
             assert!(!line.contains("test_run_go"), "{rel}:{}: {line}", n + 1);
-            assert!(!line.contains("discard_study"), "{rel}:{}: {line}", n + 1);
+            if rel == "src/hil_run.rs" {
+                assert!(!line.contains("discard_study"), "{rel}:{}: {line}", n + 1);
+            }
             assert!(!line.contains("/go\"") && !line.contains("/go}") && !line.contains("}/go"), "{rel}:{}: {line}", n + 1);
         }
+    }
+}
+
+#[test]
+fn the_discard_has_one_caller_in_the_server_and_one_in_the_cli() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for rel in ["src/tools.rs", "src/cli.rs"] {
+        let src = std::fs::read_to_string(root.join(rel)).unwrap();
+        let calls = src.matches(".discard_study(").count();
+        assert_eq!(calls, 1, "{rel} calls discard_study {calls} times");
     }
 }

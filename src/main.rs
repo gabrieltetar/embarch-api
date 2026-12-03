@@ -372,6 +372,15 @@ pub enum Commands {
     CancelStudy {
         study_id: String,
     },
+    /// Delete a finished study's captures: the files under its `streams/`.
+    /// Its run-log entry, `study.json`, `events.json`, the record and the
+    /// capture hashes stay. Core refuses a failed, errored, timed-out or
+    /// inconclusive run and a published one to the agent's token (403);
+    /// `--as-person` makes that discard with the person's token after a typed
+    /// `yes`. A refused discard deletes nothing.
+    DiscardStudy {
+        study_id: String,
+    },
     /// Publish a finished Study run as one zip in the configured publish
     /// folder: the PDF, the run's signed files from Core, both exports and the
     /// sources the PDF was built from. Refuses until `[publish] folder` is set

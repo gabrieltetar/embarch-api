@@ -737,6 +737,12 @@ pub struct CancelStudyParams {
 }
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct DiscardStudyParams {
+    /// The study_id of a finished study.
+    pub study_id: String,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct SerialLogParams {
     /// PREFERRED: a declared signal's name (see `list_signals`). Core resolves
     /// its USB serial to the port's current name, reads at the signal's baud and
@@ -1993,6 +1999,14 @@ impl EmbarchApi {
         match self.core.cancel_study(&p.study_id).await {
             Ok(r) => Self::ok_json(serde_json::json!({ "cancel": r })),
             Err(e) => Self::err_text(format!("cancel_study failed for '{}': {e:#}", p.study_id)),
+        }
+    }
+
+    #[tool(description = "Discard a finished study's captures, via embarch-core's POST /study/{id}/discard (embarch-core decision 112). Deletes every file under the run's streams/ directory. Stays: the run-log entry (a `discarded` entry is appended and returned), study.json, events.json, the record and the capture hashes. A refused discard deletes nothing. Your token may discard only a run that ended clean and that no publish rests on; a failed, errored, timed-out or inconclusive run, or a published one, is the person's to discard and Core answers 403 with the cause: report that text, do not retry, and do not ask for their token (the person can run `embarch-api discard-study <id> --as-person`). 404 is an unknown study, 409 a run still running or already discarded. Discard only when the person asked to drop the capture: it cannot be undone.")]
+    async fn discard_study(&self, Parameters(p): Parameters<DiscardStudyParams>) -> Result<CallToolResult, McpError> {
+        match self.core.discard_study(&p.study_id).await {
+            Ok(r) => Self::ok_json(serde_json::json!({ "discard": r })),
+            Err(e) => Self::err_text(format!("discard_study failed for '{}': {e:#}", p.study_id)),
         }
     }
 

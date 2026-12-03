@@ -52,11 +52,13 @@ pub async fn run(command: Commands, json: bool, as_person: bool, config: Arc<Con
 /// `--as-person` (decision 143): an identity act made with the person's token, after the act
 /// is shown and a `yes` is typed (decision 141's rule). Holds no agent client, writes no
 /// live-log line, and refuses every other subcommand before anything is sent.
+const PERSON_DISCARD_STUDY: &str = "discard-study";
+
 async fn run_as_person(command: Commands, json: bool, config: Arc<Config>) -> i32 {
     let debug = format!("{command:?}");
     let name = crate::live_log::cli_tool_name(&debug);
-    if crate::identity_act::IdentityAct::from_command(&name).is_none() {
-        return error_result(json, format!("--as-person applies only to the identity acts, not to {name}"));
+    if crate::identity_act::IdentityAct::from_command(&name).is_none() && name != PERSON_DISCARD_STUDY {
+        return error_result(json, format!("--as-person applies only to the identity acts and {PERSON_DISCARD_STUDY}, not to {name}"));
     }
     let client = match embarch_core_client::CoreClient::new_with_scope(&config.core, embarch_core_client::TokenScope::Person) {
         Ok(c) => c,
@@ -335,6 +337,7 @@ async fn run_command(command: Commands, json: bool, config: Arc<Config>, core: C
             publish(&config, &core, &args, json).await
         }
         Commands::CancelStudy { study_id } => cancel_study(&core, &study_id, json).await,
+        Commands::DiscardStudy { study_id } => discard_study(&core, &study_id, json).await,
         Commands::AnswerPrompt { study_id, prompt_id, answer } => answer_prompt(&core, &study_id, prompt_id, &answer, json).await,
         Commands::SerialLog {
             project,
@@ -1414,6 +1417,13 @@ async fn cancel_study(core: &CoreClient, study_id: &str, json: bool) -> i32 {
     match core.cancel_study(study_id).await {
         Ok(r) => finish(json, true, serde_json::json!({ "success": true, "cancel": r }), format!("study {study_id}: {}", r.status)),
         Err(e) => error_result(json, format!("cancel-study failed: {e:#}")),
+    }
+}
+
+async fn discard_study(core: &CoreClient, study_id: &str, json: bool) -> i32 {
+    match core.discard_study(study_id).await {
+        Ok(r) => finish(json, true, serde_json::json!({ "success": true, "discard": r }), format!("study {study_id}: discarded\n{r}")),
+        Err(e) => error_result(json, format!("discard-study failed: {e:#}")),
     }
 }
 
@@ -3105,7 +3115,7 @@ mod tests {
             .filter(|l| l.trim_start().starts_with(&format!("Command{}::", "s")))
             .count();
         assert_eq!(
-            arms, 73,
+            arms, 74,
             "the subcommand surface changed. Add the new subcommand to \
              `tests/json_surface.rs`'s `EVERY_SUBCOMMAND` (so its `--json` output \
              is checked for `schema_version`) and update this count."

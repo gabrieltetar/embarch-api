@@ -61,6 +61,7 @@ const EVERY_SUBCOMMAND: &[&[&str]] = &[
     &["run-host-study", "--study-file", "no-such-host-study.json"],
     &["answer-prompt", "no-such-study", "1", "confirmed"],
     &["cancel-study", "no-such-study"],
+    &["discard-study", "no-such-study"],
     &["run-test", "--suite", "s", "--project", "no-such-project"],
     &["test-status", "no-such-run"],
     &["resume-test", "no-such-run"],
