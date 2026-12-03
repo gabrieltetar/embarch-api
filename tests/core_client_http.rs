@@ -214,6 +214,7 @@ async fn every_outbound_call_carries_the_bearer_token() {
     let _ = client.publish("study-1", &[]).await;
     let _ = client.publish_file("study-1", 1, "streams/a.csv").await;
     let _ = client.restore_file("study-1", "streams/a.csv", b"bytes").await;
+    let _ = client.test_restore_file("run-1", "studies/s1/events.json", b"bytes").await;
     let _ = client.get_study_stream("study-1", "ppg", true).await;
     let _ = client.get_study_stream_arrivals("study-1", "ppg").await;
     let _ = client.get_study_measurements("study-1").await;
@@ -355,6 +356,7 @@ async fn every_outbound_call_carries_the_bearer_token() {
         ("GET", "/test-runs/run-1/publish/1/files/run.json"),
         ("POST", "/test-runs/run-1/publish"),
         ("POST", "/test-runs/run-1/report-data"),
+        ("PUT", "/test-runs/run-1/restore/studies/s1/events.json"),
     ]
     .into_iter()
     .map(|(method, path)| (method.to_string(), path.to_string()))

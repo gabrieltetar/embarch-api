@@ -224,3 +224,99 @@ async fn a_test_run_takes_no_notes_prose_or_report_and_is_refused_before_core_he
     assert!(format!("{err:#}").contains("takes no notes"), "{err:#}");
     assert!(!mock.requests().iter().any(|r| r.method == "POST"));
 }
+
+fn revision_two_files() -> BTreeMap<String, String> {
+    let mut files = core_files();
+    let rd = files["report-data.json"].replace("\"revision\":1", "\"revision\":2");
+    files.insert("report-data.json".to_string(), rd);
+    files
+}
+
+fn swept_router(files: &BTreeMap<String, String>, refuse_manifest: bool) -> Behavior {
+    let rd = &files["report-data.json"];
+    let ok = Behavior::json_ok(json!({
+        "revision": 2, "report_data_sha256": sha(rd.as_bytes()), "keyid": "k",
+        "report_data": serde_json::from_str::<Value>(rd).unwrap(),
+    }));
+    let mut routes = match router(files) {
+        Behavior::Router { routes, .. } => routes,
+        _ => unreachable!(),
+    };
+    for (p, b) in routes.iter_mut() {
+        if p == "/report-data" {
+            *b = Behavior::Sequence(vec![Behavior::plain_text_error(409, "Conflict", "the run's studies were swept; hand back manifest.dsse.json"), ok.clone()]);
+        }
+        if p == "/publish" {
+            *b = Behavior::json_ok(json!({ "revision": 2, "entry": {}, "keyid": "k" }));
+        }
+    }
+    let manifest_restore = if refuse_manifest {
+        Behavior::plain_text_error(422, "Unprocessable Entity", "the manifest is not the one the run log names")
+    } else {
+        Behavior::json_ok(json!({ "restored": "manifest.dsse.json" }))
+    };
+    routes.insert(0, ("/restore/manifest.dsse.json".into(), manifest_restore));
+    for n in files.keys().filter(|n| !n.starts_with("report-data.") && *n != "run-log-segment.jsonl" && *n != "run.json") {
+        routes.insert(0, (format!("/restore/{n}"), Behavior::json_ok(json!({ "restored": n }))));
+    }
+    Behavior::Router { routes, otherwise: Box::new(Behavior::plain_text_error(404, "Not Found", "no such route in the mock")) }
+}
+
+#[tokio::test]
+async fn a_swept_test_run_is_restored_from_the_earlier_zip_and_republished_as_revision_two() {
+    let dir = tmp("swept");
+    let req = PublishRequest { run_id: RUN, notes: None, report_typ: None, prose: &[] };
+    let files1 = core_files();
+    let mock1 = MockCore::start(router(&files1)).await;
+    let first = publish::run(&client(mock1.base_url()), Some(&dir), &req, NOW).await.unwrap();
+    let r1 = unzip(&first.zip);
+
+    let files2 = revision_two_files();
+    let mock2 = MockCore::start(swept_router(&files2, false)).await;
+    let later = publish::run(&client(mock2.base_url()), Some(&dir), &req, NOW + 86_400).await.unwrap();
+    assert_eq!(later.revision, 2);
+    assert_eq!(later.supersedes.as_ref().map(|s| s.revision), Some(1));
+
+    let reqs = mock2.requests();
+    let puts: Vec<_> = reqs.iter().filter(|r| r.method == "PUT").collect();
+    assert!(puts[0].path().ends_with(&format!("/test-runs/{RUN}/restore/manifest.dsse.json")), "{:?}", puts.iter().map(|r| r.path()).collect::<Vec<_>>());
+    assert_eq!(puts[0].body_text().as_bytes(), r1["manifest.dsse.json"].as_slice());
+    for name in ["result.json", "test-run.dsse.json", "studies/s1/events.json", "studies/s1/streams/rate.bin"] {
+        let put = puts.iter().find(|r| r.path().ends_with(&format!("/restore/{name}"))).unwrap_or_else(|| panic!("{name} is not restored"));
+        assert_eq!(put.body_text().as_bytes(), r1[name].as_slice(), "{name}");
+    }
+    assert!(!puts.iter().any(|r| r.path().ends_with("/restore/run.json") || r.path().contains("/restore/report-data") || r.path().contains("run-log-segment")));
+    let last_rd = reqs.iter().rposition(|r| r.path().ends_with("/report-data")).unwrap();
+    assert!(reqs.iter().rposition(|r| r.method == "PUT").unwrap() < last_rd);
+    assert_eq!(reqs.iter().filter(|r| r.path().ends_with("/report-data")).count(), 2);
+}
+
+#[tokio::test]
+async fn a_manifest_core_refuses_is_reported_in_cores_words_and_nothing_is_retried() {
+    let dir = tmp("swept-refused");
+    let req = PublishRequest { run_id: RUN, notes: None, report_typ: None, prose: &[] };
+    let files1 = core_files();
+    let mock1 = MockCore::start(router(&files1)).await;
+    publish::run(&client(mock1.base_url()), Some(&dir), &req, NOW).await.unwrap();
+
+    let files2 = revision_two_files();
+    let mock2 = MockCore::start(swept_router(&files2, true)).await;
+    let err = publish::run(&client(mock2.base_url()), Some(&dir), &req, NOW + 86_400).await.unwrap_err();
+    let text = format!("{err:#}");
+    assert!(text.contains("422") && text.contains("the manifest is not the one the run log names"), "{text}");
+    let reqs = mock2.requests();
+    assert_eq!(reqs.iter().filter(|r| r.method == "PUT").count(), 1);
+    assert_eq!(reqs.iter().filter(|r| r.path().ends_with("/report-data")).count(), 1);
+    assert!(!reqs.iter().any(|r| r.method == "POST" && r.path().ends_with("/publish")));
+}
+
+#[tokio::test]
+async fn a_swept_test_run_with_no_earlier_zip_refuses_and_writes_nothing() {
+    let dir = tmp("swept-none");
+    let req = PublishRequest { run_id: RUN, notes: None, report_typ: None, prose: &[] };
+    let mock = MockCore::start(swept_router(&revision_two_files(), false)).await;
+    let err = publish::run(&client(mock.base_url()), Some(&dir), &req, NOW).await.unwrap_err();
+    assert!(format!("{err:#}").contains("earlier zip"), "{err:#}");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    assert!(!mock.requests().iter().any(|r| r.method == "PUT"));
+}

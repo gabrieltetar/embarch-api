@@ -185,9 +185,9 @@ fn revision_of_name(file: &str, id8: &str) -> Option<u64> {
 
 /// An earlier publish of this run found in the folder: its revision, and its
 /// files by name.
-struct EarlierZip {
-    revision: u64,
-    files: BTreeMap<String, Vec<u8>>,
+pub(crate) struct EarlierZip {
+    pub(crate) revision: u64,
+    pub(crate) files: BTreeMap<String, Vec<u8>>,
 }
 
 fn read_zip(path: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
@@ -205,7 +205,7 @@ fn read_zip(path: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
 /// The run's earlier zips in `folder`, by the revision `report-data.json`
 /// inside them says; a name that merely looks like this run's is checked
 /// against the run id it holds.
-fn earlier_zips(folder: &Path, run_id: &str) -> Vec<EarlierZip> {
+pub(crate) fn earlier_zips(folder: &Path, run_id: &str) -> Vec<EarlierZip> {
     let id8: String = run_id.chars().filter(|c| c.is_ascii_alphanumeric()).take(8).collect();
     let mut out = Vec::new();
     let Ok(dir) = std::fs::read_dir(folder) else { return out };
@@ -216,7 +216,7 @@ fn earlier_zips(folder: &Path, run_id: &str) -> Vec<EarlierZip> {
         }
         let Ok(files) = read_zip(&e.path()) else { continue };
         let Some(rd) = files.get(REPORT_DATA_NAME).and_then(|b| serde_json::from_slice::<Value>(b).ok()) else { continue };
-        if rd["study_id"].as_str() != Some(run_id) {
+        if rd["study_id"].as_str().or(rd["run_id"].as_str()) != Some(run_id) {
             continue;
         }
         if let Some(revision) = rd["revision"].as_u64() {
@@ -237,18 +237,30 @@ fn count_rows(name: &str, bytes: &[u8]) -> u64 {
 /// subject. Core's own revision outputs (`report-data.*`, the segment, the
 /// manifest) are not restorable and are skipped; embarch-api's files are not
 /// subjects. The zip is only read.
-async fn restore_from_zip(core: &CoreClient, run_id: &str, z: &EarlierZip) -> Result<()> {
+pub(crate) async fn restore_from_zip(core: &CoreClient, run_id: &str, z: &EarlierZip, test_run: bool) -> Result<()> {
     let manifest = z
         .files
         .get(MANIFEST_NAME)
         .ok_or_else(|| anyhow!("the earlier zip (revision {}) holds no {MANIFEST_NAME}, so Core's files cannot be restored from it", z.revision))?;
-    core.restore_file(run_id, MANIFEST_NAME, manifest).await.context("Core refused the earlier zip's manifest")?;
-    for (name, _) in manifest_subjects(manifest)?.iter().filter(|(n, _)| !CORE_PUBLISH_FILES.contains(&n.as_str())) {
+    restore_one(core, run_id, MANIFEST_NAME, manifest, test_run).await.context("Core refused the earlier zip's manifest")?;
+    for (name, _) in manifest_subjects(manifest)?
+        .iter()
+        .filter(|(n, _)| !CORE_PUBLISH_FILES.contains(&n.as_str()) && !(test_run && n == "run.json"))
+    {
         let bytes = z
             .files
             .get(name)
             .ok_or_else(|| anyhow!("the earlier zip's manifest names {name}, but the zip does not hold it"))?;
-        core.restore_file(run_id, name, bytes).await.with_context(|| format!("Core refused the restored file {name}"))?;
+        restore_one(core, run_id, name, bytes, test_run).await.with_context(|| format!("Core refused the restored file {name}"))?;
+    }
+    Ok(())
+}
+
+async fn restore_one(core: &CoreClient, run_id: &str, name: &str, bytes: &[u8], test_run: bool) -> Result<()> {
+    if test_run {
+        core.test_restore_file(run_id, name, bytes).await?;
+    } else {
+        core.restore_file(run_id, name, bytes).await?;
     }
     Ok(())
 }
@@ -346,7 +358,7 @@ pub async fn run(core: &CoreClient, folder: Option<&Path>, req: &PublishRequest<
                     run_id.chars().filter(|c| c.is_ascii_alphanumeric()).take(8).collect::<String>()
                 );
             };
-            restore_from_zip(core, run_id, z).await?;
+            restore_from_zip(core, run_id, z, false).await?;
             core.report_data(run_id).await.context("Core refused report-data after the earlier revision's files were handed back")?
         }
         Err(e) => return Err(e.context("Core refused report-data")),

@@ -16,7 +16,7 @@ use embarch_core_client::{CoreClient, PublishFile};
 use serde_json::Value;
 
 use crate::publish::{
-    manifest_subjects, sha256_hex, slug, utc_date, write_zip, zip_name, PublishOutcome, PublishRequest, JUNIT_NAME, MANIFEST_NAME,
+    earlier_zips, manifest_subjects, restore_from_zip, sha256_hex, slug, utc_date, write_zip, zip_name, PublishOutcome, PublishRequest, JUNIT_NAME, MANIFEST_NAME,
     OCP_NAME, REPORT_DATA_NAME, REPORT_PDF,
 };
 use crate::publish_test_export::{junit_xml, ocp_jsonl, TestExportInputs};
@@ -361,7 +361,23 @@ pub async fn run(core: &CoreClient, folder: &Path, req: &PublishRequest<'_>, now
     }
     let run_id = req.run_id;
 
-    let rd = core.test_report_data(run_id).await.context("Core refused the Test run's report-data")?;
+    let rd = match core.test_report_data(run_id).await {
+        Ok(rd) => rd,
+        Err(e) if format!("{e:#}").contains("409") => {
+            let earlier = earlier_zips(folder, run_id);
+            let Some(z) = earlier.iter().max_by_key(|z| z.revision) else {
+                bail!(
+                    "Core refused the Test run's report-data with 409 ({e:#}). If the run's studies are swept, Core needs the earlier \
+                     revision's own files back (embarch-core decision 168), and publish reads them from an earlier zip in {}; there is \
+                     none there, so nothing was written",
+                    folder.display()
+                );
+            };
+            restore_from_zip(core, run_id, z, true).await?;
+            core.test_report_data(run_id).await.context("Core refused the Test run's report-data after the earlier revision's files were handed back")?
+        }
+        Err(e) => return Err(e.context("Core refused the Test run's report-data")),
+    };
     let revision = rd.revision;
     let pending = |name: &'static str| async move {
         core.test_publish_file(run_id, revision, name)
