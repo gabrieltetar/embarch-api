@@ -284,12 +284,45 @@ fn count_outcomes(events: &Value) -> Value {
     json!({ "total": pass + fail + timed_out + other, "pass": pass, "fail": fail, "timed_out": timed_out, "other": other })
 }
 
-/// What `attestation` must be. A record whose `observed` carries a `release` key is a newer Core's: the report names its
-/// mode and release and has no `core_attested`. Any other record keeps the milestone-1 shape.
 pub(crate) fn attestation_claim(record: &Value, label: &str) -> Value {
-    match record["predicate"]["observed"].get("release") {
-        Some(release) => json!({ "label": label, "core_mode": record["predicate"]["observed"]["mode"], "release": release }),
+    let observed = &record["predicate"]["observed"];
+    match observed.get("release") {
+        Some(release) => {
+            let mut claim = json!({ "label": label, "core_mode": observed["mode"], "release": release });
+            match observed.get("statement") {
+                Some(Value::Object(s)) => claim["statement"] = json!({ "agent_in_container": s.get("agent_in_container"), "date": s.get("date") }),
+                Some(_) => claim["statement"] = Value::Null,
+                None => {}
+            }
+            claim
+        }
         None => json!({ "label": label, "core_attested": false }),
+    }
+}
+
+pub(crate) const LABEL_AGENT_ONLY: &str = "agent-scoped only";
+pub(crate) const LABEL_NOT_PROTECTED: &str = "person's acts not protected";
+pub(crate) const LABEL_CONTAINER: &str = "person-scoped token, agent in a container (the engineer's statement)";
+
+fn last_statement_seq(lines: &[Value]) -> Option<u64> {
+    lines.iter().rev().find(|l| l["entry"]["type"] == "statement").and_then(|l| l["entry"]["seq"].as_u64())
+}
+
+fn container_stated(observed: &Value, lines: &[Value]) -> bool {
+    let stated = &observed["statement"];
+    let unchanged = observed["changed_during_run"].as_array().is_none_or(Vec::is_empty);
+    let seq = stated["seq"].as_u64();
+    observed["mode"] == "service" && stated["agent_in_container"] == true && unchanged && seq.is_some() && seq == last_statement_seq(lines)
+}
+
+pub(crate) fn attestation_label(record: &Value, lines: &[Value], person_acted: bool) -> &'static str {
+    let observed = &record["predicate"]["observed"];
+    if !person_acted {
+        LABEL_AGENT_ONLY
+    } else if observed.get("release").is_some() && container_stated(observed, lines) {
+        LABEL_CONTAINER
+    } else {
+        LABEL_NOT_PROTECTED
     }
 }
 
@@ -324,7 +357,7 @@ pub(crate) fn check_report_claims(files: &BTreeMap<String, Vec<u8>>, manifest: O
         .as_array()
         .is_some_and(|e| e.iter().any(|d| d["scope"] == "person"));
     let person_acted = go_by == "person" || published_by == "person" || adopted.iter().any(|a| a["scope"] == "person") || declared_person;
-    let label = if person_acted { "person's acts not protected" } else { "agent-scoped only" };
+    let label = attestation_label(record, &lines, person_acted);
     let steps = count_outcomes(&events);
     let run_status = if run["clean"] == true { "completed" } else { "step_failed" };
     let mut observed = json!({ "image_status": record["predicate"]["observed"]["image_status"],
@@ -409,6 +442,19 @@ pub(crate) fn check_report_claims(files: &BTreeMap<String, Vec<u8>>, manifest: O
         ("who published it", published_by.to_string()),
         ("the revision", format!("This is revision {}.", expected["revision"])),
     ];
+    let mut claims = claims;
+    if let Some((name, text)) = crate::publish_report::statement_row(&expected["attestation"]) {
+        claims.push(("the attestation's container statement", format!("{name} {text}")));
+    }
+    if !is_study(files) {
+        let line = crate::publish_report::attestation_line(&expected["attestation"]);
+        let first: String = squash(&pages.first().map(|p| words(p).into_iter().map(|w| w.text).collect::<Vec<_>>().join(" ")).unwrap_or_default());
+        if first.contains(&squash(&line)) {
+            c.compared.push(format!("the PDF's first page prints the attestation line: {line:?}"));
+        } else {
+            c.fail(format!("the PDF's first page does not print the attestation line as report-data.json gives it ({line:?})"));
+        }
+    }
     for (what, text) in &claims {
         if printed.contains(&squash(text)) {
             c.compared.push(format!("the PDF prints {what}: {text:?}"));

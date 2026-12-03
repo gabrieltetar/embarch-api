@@ -873,7 +873,9 @@ fn check_labels(files: &BTreeMap<String, Vec<u8>>, manifest: Option<&Value>, rec
         .is_some_and(|e| e.iter().any(|d| d["scope"] == "person"));
     let person_acted =
         go_by == "person" || published_by == "person" || expected.iter().any(|a| a["scope"] == "person") || declared_person;
-    let label = if person_acted { "person's acts not protected" } else { "agent-scoped only" };
+    let label = record.map_or(if person_acted { crate::verify_report::LABEL_NOT_PROTECTED } else { crate::verify_report::LABEL_AGENT_ONLY }, |r| {
+        crate::verify_report::attestation_label(r, &lines, person_acted)
+    });
     if rd["attestation"]["label"] != label {
         c.fail(format!(
             "the attestation label is {}, but the signed records say {label:?}",

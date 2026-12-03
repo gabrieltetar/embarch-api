@@ -965,14 +965,6 @@ fn runs_on_unit(lines: &[Value], unit_key: Option<&str>) -> Vec<Value> {
         .collect()
 }
 
-fn attestation_label(person_acted: bool) -> &'static str {
-    if person_acted {
-        "person's acts not protected"
-    } else {
-        "agent-scoped only"
-    }
-}
-
 /// What the run log says of who acted and what was declared.
 struct LogFacts {
     go_by: Value,
@@ -1104,7 +1096,7 @@ impl Zip<'_> {
             "person": if facts.person.is_null() { Value::Null } else { json!({ "name": facts.person["name"], "scope": facts.person["scope"], "at_utc_ms": facts.person["at_utc_ms"] }) },
             "go_by": facts.go_by, "published_by": facts.published_by,
             "statement": self.rd["statement"],
-            "attestation": crate::verify_report::attestation_claim(self.record.unwrap_or(&Value::Null), attestation_label(facts.person_acted)),
+            "attestation": crate::verify_report::attestation_claim(self.record.unwrap_or(&Value::Null), crate::verify_report::attestation_label(self.record.unwrap_or(&Value::Null), lines, facts.person_acted)),
             "summary": summary, "requirements": requirements, "tests": tests,
             "manual_verdicts": manual_listed, "not_run": not_run, "coverage": coverage,
             "runs_on_unit": runs_on_unit(lines, unit_key),
@@ -1177,7 +1169,7 @@ fn check_labels(z: &Zip, d: &Derived, c: &mut Check) {
         return;
     }
     let f = z.log_facts(&d.rows);
-    let label = attestation_label(f.person_acted);
+    let label = crate::verify_report::attestation_label(z.record.unwrap_or(&Value::Null), z.lines.as_deref().unwrap_or(&[]), f.person_acted);
     if z.rd["attestation"]["label"] != label {
         c.fail(format!("the attestation label is {}, but the signed records say {label:?}", z.rd["attestation"]["label"]));
     }
@@ -1287,6 +1279,17 @@ fn check_report_claims(z: &Zip, d: &Derived, c: &mut Check) {
         ("who published it", text("published_by")),
         ("the revision", format!("This is revision {}.", want["revision"])),
     ];
+    let mut claims = claims;
+    if let Some((name, t)) = crate::publish_report::statement_row(&want["attestation"]) {
+        claims.push(("the attestation's container statement", format!("{name} {t}")));
+    }
+    let line = crate::publish_report::attestation_line(&want["attestation"]);
+    let first = squash(&pages.first().map(|p| embarch_study_designer::pdf_text::words(p).into_iter().map(|w| w.text).collect::<Vec<_>>().join(" ")).unwrap_or_default());
+    if first.contains(&squash(&line)) {
+        c.compared.push(format!("the PDF's first page prints the attestation line: {line:?}"));
+    } else {
+        c.fail(format!("the PDF's first page does not print the attestation line as report-data.json gives it ({line:?})"));
+    }
     for (what, t) in &claims {
         if printed.contains(&squash(t)) {
             c.compared.push(format!("the PDF prints {what}: {t:?}"));

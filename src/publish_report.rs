@@ -222,12 +222,36 @@ fn oracle_section(d: &mut Doc, i: &ReportInputs) {
     d.table(&["File", "Line", "Number", "Listed as", "Detail"], &rows);
 }
 
+fn statement_text(statement: &Value) -> String {
+    match statement.get("agent_in_container") {
+        None => "none stated".to_string(),
+        Some(v) => format!(
+            "{} as stated {}",
+            if *v == true { "agent in a container" } else { "no container" },
+            show(&statement["date"])
+        ),
+    }
+}
+
+pub(crate) fn attestation_line(attestation: &Value) -> String {
+    let mut line = format!("Attestation: {}.", show(&attestation["label"]));
+    if let Some(s) = attestation.get("statement") {
+        line.push_str(&format!(" Container statement: {}.", statement_text(s)));
+    }
+    line
+}
+
+pub(crate) fn statement_row(attestation: &Value) -> Option<(&'static str, String)> {
+    attestation.get("statement").map(|s| ("Container statement", statement_text(s)))
+}
+
 /// The data section: the report of a Study that has no `report.typ`.
 pub fn data_section_source(i: &ReportInputs) -> String {
     let mut d = Doc::new();
     d.0.push_str("#set text(size: 10pt)\n");
     d.0.push_str(&format!("#title({})\n", lit(&format!("Study report: {}", at(i.report_data, "/subject/study_name")))));
     d.para(&format!("Run status: {}. This study carries no report.typ, so this section lists its data.", at(i.report_data, "/run_status")));
+    d.para(&attestation_line(&i.report_data["attestation"]));
     d.heading(1, "Data");
     d.heading(2, "Captures");
     if i.captures.is_empty() {
@@ -325,6 +349,7 @@ pub fn appendix_source(i: &ReportInputs) -> String {
     if rd["attestation"].get("core_attested").is_some() {
         rows.push(("Core attested", at(rd, "/attestation/core_attested")));
     }
+    rows.extend(statement_row(&rd["attestation"]));
     rows.extend([
         ("Reason", at(rd, "/attestation/reason")),
         ("Run begun with", at(rd, "/go_by")),

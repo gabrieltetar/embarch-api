@@ -74,6 +74,7 @@ pub fn report_source(rd: &Value) -> Result<String> {
         at(rd, "/suite/commit"),
         verdict_label(&rd["summary"]),
     ));
+    d.para(&crate::publish_report::attestation_line(&rd["attestation"]));
 
     d.heading(1, "Unit under test");
     d.kv(&[
@@ -297,6 +298,7 @@ pub fn appendix_source(rd: &Value, pins: &RunPins) -> String {
     if rd["attestation"].get("core_attested").is_some() {
         rows.push(("Core attested", at(rd, "/attestation/core_attested")));
     }
+    rows.extend(crate::publish_report::statement_row(&rd["attestation"]));
     rows.extend([("Reason", at(rd, "/attestation/reason")), ("Run begun with", at(rd, "/go_by")), ("Published by", at(rd, "/published_by"))]);
     d.kv(&rows);
     d.heading(2, "Manual verdicts");

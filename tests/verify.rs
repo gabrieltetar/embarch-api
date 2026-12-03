@@ -104,6 +104,23 @@ fn core_files_full(k: &SigningKey, calls: bool, host: bool) -> BTreeMap<String, 
 
 /// With `release`, the record carries `observed.mode` and `observed.release` and the report-data the newer attestation.
 fn core_files_inner(k: &SigningKey, calls: bool, host: bool, release: Option<(&str, Value)>) -> BTreeMap<String, String> {
+    core_files_attested(k, calls, host, release, None)
+}
+
+struct Attest {
+    person: bool,
+    statement: Option<Value>,
+    changed: Option<Vec<u64>>,
+    before_run: Option<bool>,
+    after_run: Option<bool>,
+    label: &'static str,
+}
+
+fn statement_entry(agent_in_container: bool) -> Value {
+    json!({ "type": "statement", "agent_in_container": agent_in_container, "text_sha256": "ab".repeat(32), "scope": "person", "at_utc_ms": 5 })
+}
+
+fn core_files_attested(k: &SigningKey, calls: bool, host: bool, release: Option<(&str, Value)>, attest: Option<&Attest>) -> BTreeMap<String, String> {
     let mut f = BTreeMap::new();
     let mut study = json!({
         "name": "GATT rate / loss",
@@ -162,15 +179,42 @@ fn core_files_inner(k: &SigningKey, calls: bool, host: bool, release: Option<(&s
         record["predicate"]["observed"]["mode"] = json!(mode);
         record["predicate"]["observed"]["release"] = rel.clone();
     }
+    if let Some(a) = attest {
+        let o = &mut record["predicate"]["observed"];
+        if let Some(st) = &a.statement {
+            o["statement"] = st.clone();
+        }
+        if let Some(ch) = &a.changed {
+            o["changed_during_run"] = json!(ch);
+        }
+        if a.person {
+            o["declarations"]["entries"] = json!([{ "what": "role", "name": "dut", "scope": "person", "at_utc_ms": 1 }]);
+        }
+    }
     f.insert("record.dsse.json".into(), envelope(k, &record));
 
-    let (run_line, run_hash) = log_line(json!({ "type": "run", "study_id": RUN, "kind": "device", "status": "completed",
-        "clean": false, "record_sha256": sha(f["record.dsse.json"].as_bytes()), "go_by": "agent", "prev": GENESIS, "seq": 0,
+    let mut log_entries: Vec<Value> = Vec::new();
+    if let Some(a) = attest.and_then(|a| a.before_run) {
+        log_entries.push(statement_entry(a));
+    }
+    log_entries.push(json!({ "type": "run", "study_id": RUN, "kind": "device", "status": "completed",
+        "clean": false, "record_sha256": sha(f["record.dsse.json"].as_bytes()), "go_by": "agent",
         "captures": [{ "name": "rate.bin", "sha256": sha(b"raw-bytes") }, { "name": "rate.csv", "sha256": sha(CSV.as_bytes()) }] }));
-    let (note_line, _) = log_line(json!({ "type": "adopted", "study_id": RUN, "kind": "note",
-        "name": "notes/operator-notes.txt", "text_sha256": sha(NOTE.as_bytes()), "scope": "agent", "at_utc_ms": 1,
-        "prev": run_hash, "seq": 1 }));
-    f.insert("run-log-segment.jsonl".into(), format!("{run_line}\n{note_line}\n"));
+    log_entries.push(json!({ "type": "adopted", "study_id": RUN, "kind": "note",
+        "name": "notes/operator-notes.txt", "text_sha256": sha(NOTE.as_bytes()), "scope": "agent", "at_utc_ms": 1 }));
+    if let Some(a) = attest.and_then(|a| a.after_run) {
+        log_entries.push(statement_entry(a));
+    }
+    let mut segment = String::new();
+    let mut prev = GENESIS.to_string();
+    for (seq, mut e) in log_entries.into_iter().enumerate() {
+        e["prev"] = json!(prev);
+        e["seq"] = json!(seq);
+        let (line, hash) = log_line(e);
+        segment.push_str(&format!("{line}\n"));
+        prev = hash;
+    }
+    f.insert("run-log-segment.jsonl".into(), segment);
 
     let rd = json!({
         "schema": 1, "study_id": RUN, "kind": "device", "revision": 1, "run_status": "step_failed",
@@ -187,6 +231,15 @@ fn core_files_inner(k: &SigningKey, calls: bool, host: bool, release: Option<(&s
     let mut rd = rd;
     if let Some((mode, rel)) = &release {
         rd["attestation"] = json!({ "label": "agent-scoped only", "core_mode": mode, "release": rel, "reason": "x" });
+    }
+    if let Some(a) = attest {
+        rd["attestation"]["label"] = json!(a.label);
+        if let Some(st) = &a.statement {
+            rd["attestation"]["statement"] = if st.is_null() { Value::Null } else { json!({ "agent_in_container": st["agent_in_container"], "date": st["date"] }) };
+        }
+        if a.person {
+            rd["observed"]["declarations"]["entries"] = json!([{ "what": "role", "name": "dut", "scope": "person", "at_utc_ms": 1 }]);
+        }
     }
     if calls {
         rd["observed"]["call_log"] = json!({ "head": entries[2].1, "first_seq": 2, "last_seq": 4, "count": 3 });
@@ -206,7 +259,7 @@ fn manifest_for(k: &SigningKey, core: &BTreeMap<String, String>, api: &[(String,
     let statement = json!({ "_type": "https://in-toto.io/Statement/v1", "subject": subjects(core),
         "predicateType": "urn:embarch:predicate:publish-manifest:v1",
         "predicate": { "schema": 1, "study_id": RUN, "revision": 1, "supersedes": null, "published_by": "agent",
-            "published_utc_ms": 1, "core": { "version": "0.0.0" }, "run_log": { "head": head, "length": 2 },
+            "published_utc_ms": 1, "core": { "version": "0.0.0" }, "run_log": { "head": head, "length": log.lines().count() },
             "record_sha256": sha(core["record.dsse.json"].as_bytes()),
             "report_data_sha256": sha(core["report-data.json"].as_bytes()), "embarch_api_files": listed } });
     envelope(k, &statement)
@@ -705,6 +758,66 @@ async fn check_6_reads_the_attestation_by_the_signed_records_mode_and_release() 
     assert_eq!(status(&check(&m1, "rel-m1", &pub_hex(&k), None), 6), Status::Pass);
     let appendix = String::from_utf8(m1["appendix.typ"].clone()).unwrap();
     assert!(appendix.contains("Core attested") && !appendix.contains("Core mode"), "{appendix}");
+}
+
+const CONTAINER_LABEL: &str = "person-scoped token, agent in a container (the engineer's statement)";
+
+fn stated(seq: u64, in_container: bool) -> Value {
+    json!({ "seq": seq, "agent_in_container": in_container, "date": "2026-12-01" })
+}
+
+#[tokio::test]
+async fn check_6_recomputes_the_container_attestation_for_every_label_and_reason() {
+    let k = key(7);
+    let rel = json!({ "suite_version": "1.2.3", "manifest_sha256": "ab".repeat(32) });
+    let cases: Vec<(&str, &str, Option<Value>, Attest)> = vec![
+        ("service", "agent", Some(stated(0, true)), Attest { person: false, statement: Some(stated(0, true)), changed: Some(vec![]), before_run: Some(true), after_run: None, label: "agent-scoped only" }),
+        ("service", "container", Some(stated(0, true)), Attest { person: true, statement: Some(stated(0, true)), changed: Some(vec![]), before_run: Some(true), after_run: None, label: CONTAINER_LABEL }),
+        ("development", "development", Some(stated(0, true)), Attest { person: true, statement: Some(stated(0, true)), changed: Some(vec![]), before_run: Some(true), after_run: None, label: "person's acts not protected" }),
+        ("service", "none-stated", Some(Value::Null), Attest { person: true, statement: Some(Value::Null), changed: Some(vec![]), before_run: None, after_run: None, label: "person's acts not protected" }),
+        ("service", "no-container", Some(stated(0, false)), Attest { person: true, statement: Some(stated(0, false)), changed: Some(vec![]), before_run: Some(false), after_run: None, label: "person's acts not protected" }),
+        ("service", "changed-during", Some(stated(0, true)), Attest { person: true, statement: Some(stated(0, true)), changed: Some(vec![1]), before_run: Some(true), after_run: None, label: "person's acts not protected" }),
+        ("service", "changed-before-publish", Some(stated(0, true)), Attest { person: true, statement: Some(stated(0, true)), changed: Some(vec![]), before_run: Some(true), after_run: Some(false), label: "person's acts not protected" }),
+        ("service", "no-statement-key", None, Attest { person: true, statement: None, changed: None, before_run: None, after_run: None, label: "person's acts not protected" }),
+    ];
+    for (mode, tag, _, attest) in &cases {
+        let release = if *mode == "service" { rel.clone() } else { Value::Null };
+        let files = published_from(&k, None, core_files_attested(&k, false, false, Some((mode, release)), Some(attest))).await;
+        let r = check(&files, tag, &pub_hex(&k), None);
+        for id in [5, 6] {
+            assert_eq!(status(&r, id), Status::Pass, "{tag}: check {id}\n{}", r.to_text());
+        }
+        let appendix = String::from_utf8(files["appendix.typ"].clone()).unwrap();
+        assert_eq!(appendix.contains("Container statement"), attest.statement.is_some(), "{tag}: {appendix}");
+
+        let rd: Value = serde_json::from_slice(&files["report-data.json"]).unwrap();
+        let mut wrong = rd.clone();
+        wrong["attestation"]["label"] = json!(if attest.label == CONTAINER_LABEL { "person's acts not protected" } else { CONTAINER_LABEL });
+        let mut f = files.clone();
+        f.insert("report-data.json".into(), wrong.to_string().into_bytes());
+        let r = check(&f, "wrong-label", &pub_hex(&k), None);
+        assert_ne!(status(&r, 5), Status::Pass, "{tag}\n{}", r.to_text());
+        assert_eq!(status(&r, 6), Status::Fail, "{tag}\n{}", r.to_text());
+
+        if attest.statement.as_ref().is_some_and(|s| !s.is_null()) {
+            let mut b = rd.clone();
+            b["attestation"]["statement"]["date"] = json!("2026-12-02");
+            let mut f = files.clone();
+            f.insert("report-data.json".into(), b.to_string().into_bytes());
+            let r = check(&f, "bad-date", &pub_hex(&k), None);
+            assert_eq!(status(&r, 6), Status::Fail, "{tag}\n{}", r.to_text());
+            assert!(r.to_text().contains("attestation.statement"), "{tag}\n{}", r.to_text());
+        }
+        if attest.statement.is_some() {
+            let mut b = rd.clone();
+            b["attestation"].as_object_mut().unwrap().remove("statement");
+            let mut f = files.clone();
+            f.insert("report-data.json".into(), b.to_string().into_bytes());
+            let r = check(&f, "no-statement", &pub_hex(&k), None);
+            assert_eq!(status(&r, 6), Status::Fail, "{tag}\n{}", r.to_text());
+            assert!(r.to_text().contains("attestation.statement"), "{tag}\n{}", r.to_text());
+        }
+    }
 }
 
 fn check_with_file(files: &BTreeMap<String, Vec<u8>>, tag: &str, public_key: &str, explicit: Option<&str>, file: Option<&verify::FileFingerprint>) -> Report {
