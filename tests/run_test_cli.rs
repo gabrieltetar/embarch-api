@@ -301,6 +301,7 @@ fn no_code_path_in_the_server_or_the_cli_names_the_go() {
                 continue;
             }
             assert!(!line.contains("test_run_go"), "{rel}:{}: {line}", n + 1);
+            assert!(!line.contains("discard_study"), "{rel}:{}: {line}", n + 1);
             assert!(!line.contains("/go\"") && !line.contains("/go}") && !line.contains("}/go"), "{rel}:{}: {line}", n + 1);
         }
     }

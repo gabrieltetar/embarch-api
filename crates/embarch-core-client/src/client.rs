@@ -3949,6 +3949,16 @@ impl CoreClient {
         self.send(self.client.post(url).json(&body), self.status_timeout).await
     }
 
+    pub async fn discard_study(&self, study_id: &str) -> Result<serde_json::Value> {
+        let url = format!("{}/study/{}/discard", self.base_url().await?, urlencode(study_id));
+        self.send(self.client.post(url), self.status_timeout).await
+    }
+
+    pub async fn study_log(&self, study_id: &str) -> Result<serde_json::Value> {
+        let url = format!("{}/study/{}/log", self.base_url().await?, urlencode(study_id));
+        self.send(self.client.get(url), self.status_timeout).await
+    }
+
     /// `POST /test-runs/{run_id}/resume` with `{run_id: new_run_id}` (`embarch-core` decision
     /// 153): prepares a new run of what the interrupted run `run_id` left pending and starts
     /// nothing. `201 {run_id, run_hash, resumes, lease_holder, duration_bound_ms, pending,

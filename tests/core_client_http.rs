@@ -184,6 +184,8 @@ async fn every_outbound_call_carries_the_bearer_token() {
     let answer = embarch_core_client::PromptAnswerRequest { prompt_id: 1, answer: "confirmed".into(), answered_by: "cli".into(), run_fields: vec![], value: None };
     let _ = client.answer_prompt("study-1", &answer).await;
     let _ = client.cancel_study("study-1").await;
+    let _ = client.discard_study("study-1").await;
+    let _ = client.study_log("study-1").await;
     let _ = client.prepare_test_run(&serde_json::json!({})).await;
     let _ = client.test_run_status("run-1").await;
     let _ = client.test_run_card("run-1").await;
@@ -333,6 +335,8 @@ async fn every_outbound_call_carries_the_bearer_token() {
         ("POST", "/host-studies"),
         ("POST", "/study/study-1/prompt"),
         ("POST", "/study/study-1/cancel"),
+        ("POST", "/study/study-1/discard"),
+        ("GET", "/study/study-1/log"),
         ("POST", "/test-runs"),
         ("GET", "/test-runs/run-1"),
         ("GET", "/test-runs/run-1/card"),
@@ -1208,6 +1212,48 @@ async fn build_claims_ride_both_study_routes_and_default_sends_none() {
             "/host-studies?build_commit=0123456789abcdef&build_dirty=true&build_toolchain=West%20version%3A%20v1.2.0".to_string(),
         ]
     );
+}
+
+#[tokio::test]
+async fn discard_study_posts_with_the_bearer() {
+    let mock = MockCore::start(Behavior::json_ok(json!({ "discarded": true }))).await;
+    let client = CoreClient::new(&config(json!({ "base_url": mock.base_url(), "token": "person-token" })))
+        .expect("client did not build");
+
+    let answer = client.discard_study("study-1").await.expect("discard");
+    assert_eq!(answer["discarded"], true);
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert_eq!(requests[0].route(), ("POST".to_string(), "/study/study-1/discard".to_string()));
+    assert_eq!(requests[0].header("authorization"), Some("Bearer person-token"));
+}
+
+#[tokio::test]
+async fn discard_study_reports_a_refusal_with_core_text() {
+    for (status, reason, body) in [(403, "Forbidden", "only the person may discard"), (409, "Conflict", "study study-1 is still running")] {
+        let mock = MockCore::start(Behavior::plain_text_error(status, reason, body)).await;
+        let client = CoreClient::new(&config(json!({ "base_url": mock.base_url(), "token": "agent-token" })))
+            .expect("client did not build");
+
+        let err = client.discard_study("study-1").await.expect_err("a refusal must be an error");
+        assert_eq!(err.to_string(), format!("embarch-core returned {status} {reason}: {body}"));
+    }
+}
+
+#[tokio::test]
+async fn study_log_gets_with_the_bearer() {
+    let mock = MockCore::start(Behavior::json_ok(json!({ "entry": { "state": "completed" }, "publish": null, "discard": null }))).await;
+    let client = CoreClient::new(&config(json!({ "base_url": mock.base_url(), "token": "agent-token" })))
+        .expect("client did not build");
+
+    let answer = client.study_log("study-1").await.expect("log");
+    assert_eq!(answer["entry"]["state"], "completed");
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert_eq!(requests[0].route(), ("GET".to_string(), "/study/study-1/log".to_string()));
+    assert_eq!(requests[0].header("authorization"), Some("Bearer agent-token"));
 }
 
 /// The person's go posts the body Core documents, with the client's own bearer.
