@@ -32,7 +32,7 @@
 
 **Attested and unattested.** A run is attested when its records are signed by a Core running under its own account and installed from a signed release; everything else is unattested, and every report from it says so on its first page. **Today every Core is unattested**: the attested install is a later milestone. Unattested, the person's token and yours both exist, but you can read the person's, so the scopes separate surfaces and not people, and the report says "person's acts not protected". **The usual path is development runs, then a run for record**: build and validate a study on an unattested Core, then, once the engineer is happy with it, run it for record on the attested one.
 
-**What the engineer's container statement excludes is not settled yet.** Until the standalone pass settles your clone's place, assume you can reach every file the engineer's account can, the Core token files included, and say so if asked.
+In the engineer's own account you can reach every file that account can, the Core token files included, and say so if asked; in a container you cannot, and [the agent guide §1.2](agent-guide.md#12-in-the-agents-container) says what you have.
 
 ### Words
 
