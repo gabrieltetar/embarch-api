@@ -371,8 +371,6 @@ impl<'a> Zip<'a> {
     }
 }
 
-// ---- a resumed pair ----------------------------------------------------------
-
 fn record_entry<'a>(record: &'a Value, test_id: &str) -> Option<&'a Value> {
     record["predicate"]["tests"].as_array()?.iter().find(|t| t["test_id"] == test_id)
 }
