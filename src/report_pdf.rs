@@ -18,7 +18,7 @@
 //! come from the caller, Typst's `datetime.today()` is pinned to the same
 //! instant, and fonts are the ones Typst embeds, never the machine's.
 //!
-//! [`plot_ticks`] is `embarch-study-designer`'s, re-exported; the Typst helper
+//! [`plot_ticks`] is the tick algorithm of `hil-pdf.md`; the Typst helper
 //! package (`typst-packages/embarch/report`) carries the same algorithm, and a
 //! test holds the two to each other.
 
