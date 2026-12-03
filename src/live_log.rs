@@ -120,7 +120,7 @@ fn repo_from_cwd() -> Option<PathBuf> {
 }
 
 /// [`repo_from_cwd`] for any starting directory.
-fn repo_above(start: &Path) -> Option<PathBuf> {
+pub fn repo_above(start: &Path) -> Option<PathBuf> {
     for dir in start.ancestors() {
         if dir.join("embarch").is_dir() {
             return Some(dir.to_path_buf());

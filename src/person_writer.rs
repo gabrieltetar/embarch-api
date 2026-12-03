@@ -29,6 +29,9 @@ pub enum Kind {
     TestResults,
     SavedBench,
     AtlasMeasured,
+    AtlasMeasuredLog,
+    TestResultsLog,
+    Topology,
     LiveLog,
     /// `studies/<study>/report.typ`; the name is the study's.
     ReportTyp,
@@ -49,6 +52,9 @@ impl Kind {
             "test_results" => Kind::TestResults,
             "saved_bench" => Kind::SavedBench,
             "atlas_measured" => Kind::AtlasMeasured,
+            "atlas_measured_log" => Kind::AtlasMeasuredLog,
+            "test_results_log" => Kind::TestResultsLog,
+            "topology" => Kind::Topology,
             "live_log" => Kind::LiveLog,
             "report_typ" => Kind::ReportTyp,
             "prose" => Kind::Prose,
@@ -66,6 +72,9 @@ impl Kind {
             Kind::TestResults => ("tests", ".results.json"),
             Kind::SavedBench => ("topologies", ".toml"),
             Kind::AtlasMeasured => ("atlas", ".json"),
+            Kind::AtlasMeasuredLog => ("atlas", ".jsonl"),
+            Kind::TestResultsLog => ("tests", ".jsonl"),
+            Kind::Topology => ("topologies", ".json"),
             Kind::LiveLog => ("live", ".jsonl"),
             Kind::ReportTyp => ("studies", ".typ"),
             Kind::Prose => ("studies", ".md"),
@@ -146,6 +155,12 @@ fn resolve(kind: Kind, name: &str) -> Result<Target> {
             Ok(Target { folders: vec![folder.into()], file: format!("{name}{ext}") })
         }
     }
+}
+
+/// The path below `embarch/` a write of `kind` and `name` would land at, or the writer's refusal of the name.
+pub fn relative_path(kind: Kind, name: &str) -> Result<String> {
+    let t = resolve(kind, name)?;
+    Ok(format!("{}/{}", t.folders.join("/"), t.file))
 }
 
 /// A writer bound to one repository's `embarch/` folder.

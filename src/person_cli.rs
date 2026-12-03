@@ -55,6 +55,15 @@ pub enum PersonAction {
         #[arg(long, value_parser = ["yes", "no"])]
         container: Option<String>,
     },
+    /// Fill this repo's `embarch/` from Core's copies and, with `--exchange`, the agent's outbox.
+    Mirror {
+        /// The repo whose `embarch/` is written (default: the repo above the working directory).
+        #[arg(long)]
+        repo: Option<std::path::PathBuf>,
+        /// The agent's exchange folder; its `outbox/embarch/` is read.
+        #[arg(long)]
+        exchange: Option<std::path::PathBuf>,
+    },
     /// Raise (or set) the call log's quota: bytes, or a suffix as in `2GiB`.
     CallLogQuota {
         #[arg(value_parser = parse_size)]
@@ -102,8 +111,8 @@ impl Outcome {
 
 /// Runs one act with the person's token, reading the `yes` from stdin; the process exit code.
 pub async fn run(action: PersonAction, json: bool, core: &CoreConfig) -> i32 {
-    if matches!(action, PersonAction::Statement { .. }) {
-        if let Some(message) = statement_refusal(std::path::Path::new("/")) {
+    if let Some(verb) = container_verb(&action) {
+        if let Some(message) = container_refusal(verb, std::path::Path::new("/")) {
             return finish(Outcome::failed(message), json);
         }
     }
@@ -146,6 +155,10 @@ async fn act(client: &CoreClient, action: PersonAction, input: &mut dyn BufRead)
         }
         PersonAction::Statement { container } => statement(client, container.as_deref(), input).await,
         PersonAction::CallLogQuota { size } => call_log_quota(client, size, input).await,
+        PersonAction::Mirror { repo, exchange } => match crate::person_mirror::run(client, repo, exchange, input).await {
+            Ok(report) => Outcome { sent: report.ok(), value: report.value(), human: report.human() },
+            Err(e) => Outcome::failed(format!("{e:#}")),
+        },
     }
 }
 
@@ -180,9 +193,17 @@ async fn call_log_quota(client: &CoreClient, size: u64, input: &mut dyn BufRead)
     }
 }
 
-fn statement_refusal(root: &std::path::Path) -> Option<String> {
+fn container_verb(action: &PersonAction) -> Option<&'static str> {
+    match action {
+        PersonAction::Statement { .. } => Some("statement"),
+        PersonAction::Mirror { .. } => Some("mirror"),
+        _ => None,
+    }
+}
+
+fn container_refusal(verb: &str, root: &std::path::Path) -> Option<String> {
     let mode = embarch_core_client::container::detect(root).ok().flatten()?;
-    Some(format!("person statement: this is the agent's container ({}); make the statement from your own terminal, outside it", mode.name()))
+    Some(format!("person {verb}: this is the agent's container ({}); run it from your own terminal, outside it", mode.name()))
 }
 
 fn stated_line(state: &Value) -> String {
@@ -277,7 +298,11 @@ fn number_or_text(v: &str) -> Value {
 
 /// Prints `card` (to stderr, so `--json` keeps stdout) and reads one line; true only for `yes`.
 pub fn ask(card: &Value, question: &str, input: &mut dyn BufRead) -> bool {
-    eprintln!("{}", render(card));
+    ask_text(&render(card), question, input)
+}
+
+pub fn ask_text(text: &str, question: &str, input: &mut dyn BufRead) -> bool {
+    eprintln!("{text}");
     eprint!("{question}? Type {YES} to send: ");
     let mut line = String::new();
     input.read_line(&mut line).is_ok() && line.trim() == YES
@@ -352,10 +377,11 @@ mod tests {
     fn the_statement_is_refused_inside_a_container_before_any_token_is_read() {
         let root = std::env::temp_dir().join(format!("person-cli-ctr-{}", std::process::id()));
         std::fs::create_dir_all(root.join("etc/embarch-agent")).unwrap();
-        assert_eq!(statement_refusal(&root), None);
+        assert_eq!(container_refusal("statement", &root), None);
         std::fs::write(root.join("etc/embarch-agent/container.toml"), "name = \"fw-agent\"\n").unwrap();
-        let message = statement_refusal(&root).unwrap();
+        let message = container_refusal("statement", &root).unwrap();
         assert!(message.contains("your own terminal"), "{message}");
+        assert!(container_refusal("mirror", &root).unwrap().starts_with("person mirror:"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

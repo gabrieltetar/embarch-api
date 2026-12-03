@@ -133,6 +133,7 @@ async fn every_outbound_call_carries_the_bearer_token() {
     let _ = client.declare_signal(&signal).await;
     let _ = client.post_definition(&json!({ "kind": "capability", "definition": {} })).await;
     let _ = client.definition(&"0".repeat(64)).await;
+    let _ = client.definitions(Some("study")).await;
     let _ = client.suites().await;
     let _ = client.pending_confirmations().await;
     let _ = client.confirmation_card(&"0".repeat(64)).await;
@@ -342,6 +343,7 @@ async fn every_outbound_call_carries_the_bearer_token() {
         ("GET", "/statement"),
         ("GET", "/statement/card"),
         ("PUT", "/statement"),
+        ("GET", "/definitions"),
         ("GET", "/run-log"),
         ("POST", "/manual-verdicts"),
         ("POST", "/study/study-1/adopt"),

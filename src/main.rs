@@ -21,6 +21,7 @@ mod logging;
 mod session_desk;
 mod patches;
 mod person_cli;
+mod person_mirror;
 mod reflash;
 mod stack;
 mod test_ledger;
