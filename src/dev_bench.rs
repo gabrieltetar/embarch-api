@@ -20,7 +20,9 @@
 //!
 //! decision 32.
 
-use anyhow::Result;
+use std::path::{Path, PathBuf};
+
+use anyhow::{anyhow, Result};
 
 use crate::build::BuildPlan;
 use crate::config::DevBenchConfig;
@@ -32,18 +34,44 @@ use crate::resolve::Resolved;
 /// for every vendor-family workspace and not a property of any board.
 const APP_DIR: &str = "app";
 
+const BUILD_ROOT: &str = "build";
+
+fn board_build_dir(board: &str) -> PathBuf {
+    let folder: String = board
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .collect();
+    Path::new(BUILD_ROOT).join(folder)
+}
+
+fn artifact_within_build_dir(artifact_path: &Path) -> Result<&Path> {
+    artifact_path.strip_prefix(BUILD_ROOT).map_err(|_| {
+        anyhow!(
+            "[dev_bench] artifact_path {} must start with `{BUILD_ROOT}/`: the bench builds each board into \
+             `{BUILD_ROOT}/<board>/`, and artifact_path names the image inside that folder",
+            artifact_path.display()
+        )
+    })
+}
+
 /// Resolves `config` into a `Resolved`, ready for `build::BuildLocks::run_build`
 /// and `embarch_core_client::CoreClient::flash`. Infallible today (every field is
 /// either already-validated config or repo layout) — returns `Result`
 /// anyway so a future check (e.g. confirming `app/` exists under
 /// `source_path`) can be added without changing this function's signature.
 pub fn resolve(config: &DevBenchConfig) -> Result<Resolved> {
-    let artifact_path = config.source_path.join(&config.artifact_path);
+    let build_dir = board_build_dir(&config.board);
+    let artifact_path = config
+        .source_path
+        .join(&build_dir)
+        .join(artifact_within_build_dir(&config.artifact_path)?);
     let command = vec![
         config.west_binary.display().to_string(),
         "build".to_string(),
         "-b".to_string(),
         config.board.clone(),
+        "-d".to_string(),
+        build_dir.display().to_string(),
         APP_DIR.to_string(),
     ];
 
@@ -55,9 +83,6 @@ pub fn resolve(config: &DevBenchConfig) -> Result<Resolved> {
             artifact_path,
             timeout_secs: config.build_timeout_secs,
             env: config.env.clone(),
-            // No `-d`: the bench builds into west's default `build/` under
-            // one workspace per board, so the directory is already
-            // self-describing and has nothing to disambiguate.
             manifest: None,
         },
         chip: config.chip.clone(),
@@ -162,13 +187,62 @@ mod tests {
                 "build",
                 "-b",
                 "nrf54l15dk/nrf54l15/cpuapp",
+                "-d",
+                "build/nrf54l15dk_nrf54l15_cpuapp",
                 "app"
             ]
         );
         assert_eq!(
             resolved.plan.artifact_path,
-            PathBuf::from("/some/dev-bench/workspaces/nordic/build/app/zephyr/zephyr.hex")
+            PathBuf::from("/some/dev-bench/workspaces/nordic/build/nrf54l15dk_nrf54l15_cpuapp/app/zephyr/zephyr.hex"
+            )
         );
+    }
+
+    fn nrf52840_config() -> DevBenchConfig {
+        DevBenchConfig {
+            board: "nrf52840dk/nrf52840".to_string(),
+            chip: "nRF52840_xxAA".to_string(),
+            ..nordic_config()
+        }
+    }
+
+    fn build_folder_of(resolved: &Resolved) -> String {
+        let at = resolved.plan.command.iter().position(|a| a == "-d").unwrap();
+        resolved.plan.command[at + 1].clone()
+    }
+
+    #[test]
+    fn two_boards_in_one_workspace_build_into_their_own_folders() {
+        let a = resolve(&nordic_config()).unwrap();
+        let b = resolve(&nrf52840_config()).unwrap();
+        assert_eq!(a.plan.cwd, b.plan.cwd);
+        assert_eq!(build_folder_of(&a), "build/nrf54l15dk_nrf54l15_cpuapp");
+        assert_eq!(build_folder_of(&b), "build/nrf52840dk_nrf52840");
+        assert_ne!(build_folder_of(&a), build_folder_of(&b));
+        assert!(a.plan.command.iter().any(|x| x == "nrf54l15dk/nrf54l15/cpuapp"));
+        assert!(b.plan.command.iter().any(|x| x == "nrf52840dk/nrf52840"));
+    }
+
+    #[test]
+    fn each_boards_artifact_is_inside_the_folder_its_build_wrote() {
+        for config in [nordic_config(), nrf52840_config(), espressif_config()] {
+            let resolved = resolve(&config).unwrap();
+            let folder = config.source_path.join(build_folder_of(&resolved));
+            assert!(resolved.plan.artifact_path.starts_with(&folder));
+            assert_eq!(
+                resolved.plan.artifact_path.strip_prefix(&folder).unwrap(),
+                config.artifact_path.strip_prefix("build").unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn an_artifact_path_outside_build_is_refused() {
+        let mut config = nordic_config();
+        config.artifact_path = PathBuf::from("out/app/zephyr/zephyr.hex");
+        let err = resolve(&config).err().unwrap().to_string();
+        assert!(err.contains("must start with `build/`"), "{err}");
     }
 
     #[test]

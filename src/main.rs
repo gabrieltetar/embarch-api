@@ -780,6 +780,8 @@ pub enum Commands {
     /// No project — dev-bench isn't a `[[projects]]` entry, see config.rs's
     /// `DevBenchConfig`. Which board gets built comes from [dev_bench]
     /// config (board/chip/flash_format/artifact_path), not from a constant.
+    /// Builds into `build/<board>/` under the workspace, so switching the
+    /// board needs no hand step.
     BuildDevBench,
     /// Flash embarch-dev-bench's own firmware via embarch-core.
     FlashDevBench {
