@@ -3902,8 +3902,6 @@ impl CoreClient {
         self.send(self.client.post(url).json(&body), self.study_timeout).await
     }
 
-    /// `PUT /test-runs/{run_id}/restore/{name}` (`embarch-core` decision 168): hands
-    /// Core one file of a swept Test run, raw; the manifest first, then each subject it lists.
     pub async fn test_restore_file(&self, run_id: &str, name: &str, bytes: &[u8]) -> Result<serde_json::Value> {
         let name = name.split('/').map(urlencode).collect::<Vec<_>>().join("/");
         let url = format!("{}/test-runs/{}/restore/{name}", self.base_url().await?, urlencode(run_id));
