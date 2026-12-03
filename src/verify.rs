@@ -202,7 +202,6 @@ pub struct Options<'a> {
     pub public_key_hex: &'a str,
     /// The attested fingerprint from Core's elevated install, when the reader has one.
     pub attested_fingerprint: Option<&'a str>,
-    /// The repo's `embarch/core-fingerprint`, used only when no explicit fingerprint is given.
     pub file_fingerprint: Option<&'a FileFingerprint>,
 }
 

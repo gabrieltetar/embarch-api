@@ -1,5 +1,3 @@
-//! `status` names the container statement `/status` carries (`embarch-api` decision 154).
-
 mod support;
 
 use serde_json::{json, Value};

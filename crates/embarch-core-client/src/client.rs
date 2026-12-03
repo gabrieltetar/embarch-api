@@ -138,9 +138,6 @@ pub struct StatusResponse {
     /// `None` for a Core predating it.
     #[serde(default)]
     pub keyid: Option<String>,
-    /// The engineer's statement of where the agent runs, as `/status` carries
-    /// it (`{stated, agent_in_container, date, seq}`). `None` for a Core
-    /// predating it.
     #[serde(default)]
     pub statement: Option<serde_json::Value>,
 }
