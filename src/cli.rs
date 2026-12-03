@@ -1497,27 +1497,36 @@ async fn flash_dev_bench(
         Err(e) => return error_result(json, format!("{e:#}")),
     };
 
-    let path = firmware_path.unwrap_or_else(|| resolved.plan.artifact_path.display().to_string());
+    let images = match firmware_path {
+        Some(path) => vec![std::path::PathBuf::from(path)],
+        None => match crate::dev_bench::images_to_flash(dev_bench, &resolved) {
+            Ok(images) => images,
+            Err(e) => return error_result(json, format!("{e:#}")),
+        },
+    };
 
-    match core
-        .flash(&resolved.chip, &path, &resolved.flash_format, resolved.base_address.as_deref(), resolved.probe_serial.as_deref(), erase)
-        .await
-    {
-        Ok(resp) => finish(
+    let (flashed, failure) = crate::dev_bench::flash_images(core, &resolved, &images, erase).await;
+    if let Some(failure) = failure {
+        return error_result(
             json,
-            true,
-            serde_json::json!({
-                "success": true,
-                "flashed": resp.flashed,
-                "chip": resp.chip,
-                "erased": resp.erased,
-                "firmware_path": path,
-                "target": resolved.descriptor,
-            }),
-            format!("flashed dev_bench via chip {} ({}){}", resp.chip, path, erased_note(resp.erased.as_deref())),
-        ),
-        Err(e) => error_result(json, format!("flash failed for dev_bench: {e:#}")),
+            format!("flash failed for dev_bench: {}", crate::dev_bench::failure_text(&flashed, &failure)),
+        );
     }
+    let mut value = crate::dev_bench::flash_value(&flashed);
+    value["success"] = serde_json::Value::Bool(true);
+    value["target"] = resolved.descriptor.clone();
+    let paths: Vec<String> = flashed.iter().map(|f| f.path.display().to_string()).collect();
+    finish(
+        json,
+        true,
+        value,
+        format!(
+            "flashed dev_bench via chip {} ({}){}",
+            flashed[0].response.chip,
+            paths.join(", "),
+            erased_note(flashed[0].response.erased.as_deref())
+        ),
+    )
 }
 
 async fn build_and_flash_dev_bench(
@@ -1559,37 +1568,35 @@ async fn build_and_flash_dev_bench(
         return finish(json, false, value, human);
     }
 
-    let core_firmware_path = outcome.artifact_path.display().to_string();
-
-    match core
-        .flash(
-            &resolved.chip,
-            &core_firmware_path,
-            &resolved.flash_format,
-            resolved.base_address.as_deref(),
-            resolved.probe_serial.as_deref(),
-            erase,
-        )
-        .await
-    {
-        Ok(resp) => finish(
+    let images = match crate::dev_bench::images_to_flash(dev_bench, &resolved) {
+        Ok(images) => images,
+        Err(e) => return error_result(json, format!("build succeeded but {e:#}")),
+    };
+    let (flashed, failure) = crate::dev_bench::flash_images(core, &resolved, &images, erase).await;
+    if let Some(failure) = failure {
+        return error_result(
             json,
-            true,
-            serde_json::json!({
-                "success": true,
-                "build": build_json,
-                "flashed": resp.flashed,
-                "chip": resp.chip,
-                "erased": resp.erased,
-                "firmware_path": core_firmware_path,
-            }),
             format!(
-                "build and flash succeeded for dev_bench via chip {} ({}){}",
-                resp.chip, core_firmware_path, erased_note(resp.erased.as_deref())
+                "build succeeded but flash failed for dev_bench: {}",
+                crate::dev_bench::failure_text(&flashed, &failure)
             ),
-        ),
-        Err(e) => error_result(json, format!("build succeeded but flash failed for dev_bench: {e:#}")),
+        );
     }
+    let mut value = crate::dev_bench::flash_value(&flashed);
+    value["success"] = serde_json::Value::Bool(true);
+    value["build"] = build_json;
+    let paths: Vec<String> = flashed.iter().map(|f| f.path.display().to_string()).collect();
+    finish(
+        json,
+        true,
+        value,
+        format!(
+            "build and flash succeeded for dev_bench via chip {} ({}){}",
+            flashed[0].response.chip,
+            paths.join(", "),
+            erased_note(flashed[0].response.erased.as_deref())
+        ),
+    )
 }
 
 async fn reset_dev_bench(config: &Config, core: &CoreClient, json: bool) -> i32 {

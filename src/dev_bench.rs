@@ -24,6 +24,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Result};
 
+use embarch_core_client::{CoreClient, FlashResponse};
+use embarch_firmware_build::zephyr;
+
 use crate::build::BuildPlan;
 use crate::config::DevBenchConfig;
 use crate::resolve::Resolved;
@@ -96,6 +99,76 @@ pub fn resolve(config: &DevBenchConfig) -> Result<Resolved> {
             "chip": config.chip,
         }),
     })
+}
+
+pub fn images_to_flash(config: &DevBenchConfig, resolved: &Resolved) -> Result<Vec<PathBuf>> {
+    let build_dir = config.source_path.join(board_build_dir(&config.board));
+    Ok(match zephyr::sysbuild_images(&build_dir, &resolved.flash_format)? {
+        Some(images) => images,
+        None => vec![resolved.plan.artifact_path.clone()],
+    })
+}
+
+pub struct FlashedImage {
+    pub path: PathBuf,
+    pub response: FlashResponse,
+}
+
+pub struct FlashFailure {
+    pub path: PathBuf,
+    pub error: anyhow::Error,
+}
+
+pub async fn flash_images(
+    core: &CoreClient,
+    resolved: &Resolved,
+    images: &[PathBuf],
+    erase: bool,
+) -> (Vec<FlashedImage>, Option<FlashFailure>) {
+    let mut flashed = Vec::new();
+    for (index, path) in images.iter().enumerate() {
+        let erase_this_image = erase && index == 0;
+        let result = core
+            .flash(
+                &resolved.chip,
+                &path.display().to_string(),
+                &resolved.flash_format,
+                resolved.base_address.as_deref(),
+                resolved.probe_serial.as_deref(),
+                erase_this_image,
+            )
+            .await;
+        match result {
+            Ok(response) => flashed.push(FlashedImage { path: path.clone(), response }),
+            Err(error) => return (flashed, Some(FlashFailure { path: path.clone(), error })),
+        }
+    }
+    (flashed, None)
+}
+
+pub fn flash_value(flashed: &[FlashedImage]) -> serde_json::Value {
+    let first = &flashed[0].response;
+    let last = &flashed[flashed.len() - 1];
+    serde_json::json!({
+        "flashed": true,
+        "chip": first.chip,
+        "erased": first.erased,
+        "firmware_path": last.path.display().to_string(),
+        "firmware_paths": flashed.iter().map(|f| f.path.display().to_string()).collect::<Vec<_>>(),
+    })
+}
+
+pub fn failure_text(flashed: &[FlashedImage], failure: &FlashFailure) -> String {
+    if flashed.is_empty() {
+        return format!("{:#}", failure.error);
+    }
+    let done: Vec<String> = flashed.iter().map(|f| f.path.display().to_string()).collect();
+    format!(
+        "{:#} (flashing {}; already flashed: {}; the images after it were not attempted)",
+        failure.error,
+        failure.path.display(),
+        done.join(", ")
+    )
 }
 
 #[cfg(test)]

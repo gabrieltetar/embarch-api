@@ -2036,7 +2036,7 @@ impl EmbarchApi {
         }
     }
 
-    #[tool(description = "Flash embarch-dev-bench's own firmware via embarch-core. Defaults to dev-bench's own configured build artifact, or pass firmware_path to flash a specific file without rebuilding.")]
+    #[tool(description = "Flash embarch-dev-bench's own firmware via embarch-core. Defaults to dev-bench's own configured build artifact, or, when the build is a sysbuild build with a domains.yaml, to each domain's image in domains.yaml's order (MCUboot, then the signed app), stopping at the first image that fails; erase applies to the first image only. Pass firmware_path to flash a specific file without rebuilding.")]
     async fn flash_dev_bench(
         &self,
         Parameters(FlashDevBenchParams { firmware_path, erase }): Parameters<FlashDevBenchParams>,
@@ -2050,22 +2050,25 @@ impl EmbarchApi {
             Err(e) => return Self::err_text(format!("{e:#}")),
         };
 
-        let path = firmware_path.unwrap_or_else(|| resolved.plan.artifact_path.display().to_string());
+        let images = match firmware_path {
+            Some(path) => vec![std::path::PathBuf::from(path)],
+            None => match crate::dev_bench::images_to_flash(dev_bench, &resolved) {
+                Ok(images) => images,
+                Err(e) => return Self::err_text(format!("{e:#}")),
+            },
+        };
 
-        match self
-            .core
-            .flash(&resolved.chip, &path, &resolved.flash_format, resolved.base_address.as_deref(), resolved.probe_serial.as_deref(), erase.unwrap_or(false))
-            .await
-        {
-            Ok(resp) => Self::ok_json(serde_json::json!({
-                "flashed": resp.flashed,
-                "chip": resp.chip,
-                "erased": resp.erased,
-                "firmware_path": path,
-                "target": resolved.descriptor,
-            })),
-            Err(e) => Self::err_text(format!("flash failed for dev_bench: {e:#}")),
+        let (flashed, failure) =
+            crate::dev_bench::flash_images(&self.core, &resolved, &images, erase.unwrap_or(false)).await;
+        if let Some(failure) = failure {
+            return Self::err_text(format!(
+                "flash failed for dev_bench: {}",
+                crate::dev_bench::failure_text(&flashed, &failure)
+            ));
         }
+        let mut value = crate::dev_bench::flash_value(&flashed);
+        value["target"] = resolved.descriptor.clone();
+        Self::ok_json(value)
     }
 
     #[tool(description = "Build embarch-dev-bench's own firmware and, only if the build succeeds and produces a fresh artifact, flash it via embarch-core. Refuses to flash a stale or failed build. No project param, see build_dev_bench.")]
@@ -2100,33 +2103,21 @@ impl EmbarchApi {
             return Self::err_json(value);
         }
 
-        let core_firmware_path = outcome.artifact_path.display().to_string();
-        match self
-            .core
-            .flash(
-                &resolved.chip,
-                &core_firmware_path,
-                &resolved.flash_format,
-                resolved.base_address.as_deref(),
-                resolved.probe_serial.as_deref(),
-                // build_and_flash_dev_bench takes no parameters at all (see
-                // its own tool description), so there's nowhere to put an
-                // erase request. Use flash_dev_bench with erase: true for
-                // that.
-                false,
-            )
-            .await
-        {
-            Ok(resp) => Self::ok_json(serde_json::json!({
-                "success": true,
-                "build": build_json,
-                "flashed": resp.flashed,
-                "chip": resp.chip,
-                "erased": resp.erased,
-                "firmware_path": core_firmware_path,
-            })),
-            Err(e) => Self::err_text(format!("build succeeded but flash failed for dev_bench: {e:#}")),
+        let images = match crate::dev_bench::images_to_flash(dev_bench, &resolved) {
+            Ok(images) => images,
+            Err(e) => return Self::err_text(format!("build succeeded but {e:#}")),
+        };
+        let (flashed, failure) = crate::dev_bench::flash_images(&self.core, &resolved, &images, false).await;
+        if let Some(failure) = failure {
+            return Self::err_text(format!(
+                "build succeeded but flash failed for dev_bench: {}",
+                crate::dev_bench::failure_text(&flashed, &failure)
+            ));
         }
+        let mut value = crate::dev_bench::flash_value(&flashed);
+        value["success"] = serde_json::Value::Bool(true);
+        value["build"] = build_json;
+        Self::ok_json(value)
     }
 
     #[tool(description = "Reset embarch-dev-bench's own chip via embarch-core — needed after flash_dev_bench/build_and_flash_dev_bench, since flashing halts the core rather than starting it running. No project param, see build_dev_bench.")]

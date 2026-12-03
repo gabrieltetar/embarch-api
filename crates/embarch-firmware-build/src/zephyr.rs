@@ -855,6 +855,56 @@ pub fn artifact_path(build_dir: &Path, flash_format: &str) -> PathBuf {
     build_dir.join("zephyr").join(format!("zephyr.{flash_format}"))
 }
 
+#[derive(Deserialize)]
+struct Domains {
+    default: String,
+    domains: Vec<Domain>,
+}
+
+#[derive(Deserialize)]
+struct Domain {
+    name: String,
+    build_dir: PathBuf,
+}
+
+fn read_domains(domains_file: &Path) -> Result<Domains> {
+    let raw = std::fs::read_to_string(domains_file)
+        .with_context(|| format!("failed to read {}", domains_file.display()))?;
+    serde_yaml::from_str(&raw)
+        .with_context(|| format!("{} does not parse as sysbuild's domains file", domains_file.display()))
+}
+
+pub fn sysbuild_images(build_dir: &Path, flash_format: &str) -> Result<Option<Vec<PathBuf>>> {
+    let domains_file = build_dir.join("domains.yaml");
+    if !domains_file.is_file() {
+        return Ok(None);
+    }
+    let domains = read_domains(&domains_file)?;
+    if domains.domains.is_empty() {
+        anyhow::bail!("{} lists no domains, so there is no image to flash", domains_file.display());
+    }
+    let mut images = Vec::new();
+    for domain in &domains.domains {
+        let zephyr_dir = domain.build_dir.join("zephyr");
+        let signed = zephyr_dir.join(format!("zephyr.signed.{flash_format}"));
+        let plain = zephyr_dir.join(format!("zephyr.{flash_format}"));
+        if signed.is_file() {
+            images.push(signed);
+        } else if plain.is_file() {
+            images.push(plain);
+        } else {
+            anyhow::bail!(
+                "{} lists domain `{}` but neither {} nor {} exists",
+                domains_file.display(),
+                domain.name,
+                signed.display(),
+                plain.display()
+            );
+        }
+    }
+    Ok(Some(images))
+}
+
 /// Where the application image's signed MCUboot image is, given the
 /// artifact path a build resolved for flashing (`<build dir>/zephyr/zephyr.<ext>`)
 /// and the signed image's file name (decision 81).
@@ -873,20 +923,7 @@ pub fn signed_image_path(artifact_path: &Path, file_name: &str) -> Result<PathBu
         return Ok(zephyr_dir.join(file_name));
     };
 
-    #[derive(Deserialize)]
-    struct Domains {
-        default: String,
-        domains: Vec<Domain>,
-    }
-    #[derive(Deserialize)]
-    struct Domain {
-        name: String,
-        build_dir: PathBuf,
-    }
-    let raw = std::fs::read_to_string(&domains_file)
-        .with_context(|| format!("failed to read {}", domains_file.display()))?;
-    let domains: Domains = serde_yaml::from_str(&raw)
-        .with_context(|| format!("{} does not parse as sysbuild's domains file", domains_file.display()))?;
+    let domains = read_domains(&domains_file)?;
     let app = domains.domains.iter().find(|d| d.name == domains.default).with_context(|| {
         format!(
             "{} names `{}` as its default domain but lists no domain by that name",
