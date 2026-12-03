@@ -22,6 +22,9 @@ enum Address {
         host: Option<String>,
         port: u16,
     },
+    Container {
+        default_port: u16,
+    },
 }
 
 #[derive(Clone)]
@@ -42,6 +45,7 @@ pub struct CoreClient {
     /// Where the fingerprint and development token are read from; `None` is the
     /// real discovery. Only [`CoreClient::with_store_dirs`] sets it.
     store_dirs: Option<(PathBuf, PathBuf)>,
+    container: Option<crate::container::ContainerMode>,
     /// What the last challenge decided, cleared when the connection drops so a
     /// reconnect asks again. Held across the challenge, so concurrent first
     /// requests make one.
@@ -2145,7 +2149,15 @@ impl CoreClient {
     /// A client sending the token of `scope`. The scope is chosen once, here;
     /// no method switches it afterwards.
     pub fn new_with_scope(config: &CoreConfig, scope: TokenScope) -> Result<CoreClient> {
-        Self::build(config, scope, None)
+        Self::build(config, scope, None, crate::container::detect(Path::new("/"))?)
+    }
+
+    pub fn new_in_root(config: &CoreConfig, scope: TokenScope, root: &Path) -> Result<CoreClient> {
+        Self::build(config, scope, None, crate::container::detect(root)?)
+    }
+
+    pub fn container_name(&self) -> Option<&str> {
+        self.container.as_ref().map(|c| c.name())
     }
 
     /// [`CoreClient::new_with_scope`] reading the machine-wide token, the
@@ -2153,12 +2165,16 @@ impl CoreClient {
     /// instead of Core's real ones. For tests: the real discovery is the only
     /// one a shipped caller has. A token named in `config` still wins.
     pub fn new_with_stores(config: &CoreConfig, scope: TokenScope, machine_dir: PathBuf, dev_dir: PathBuf) -> Result<CoreClient> {
-        Self::build(config, scope, Some((machine_dir, dev_dir)))
+        Self::build(config, scope, Some((machine_dir, dev_dir)), None)
     }
 
-    fn build(config: &CoreConfig, scope: TokenScope, store_dirs: Option<(PathBuf, PathBuf)>) -> Result<CoreClient> {
+    fn build(config: &CoreConfig, scope: TokenScope, store_dirs: Option<(PathBuf, PathBuf)>, container: Option<crate::container::ContainerMode>) -> Result<CoreClient> {
+        if container.is_some() && scope == TokenScope::Person {
+            return Err(anyhow!(crate::container::PERSON_TOKEN_REFUSAL));
+        }
         let token_explicit = config.token_is_explicit(scope);
         let token = match (&store_dirs, token_explicit) {
+            (_, false) if container.is_some() => container.as_ref().map(|c| c.agent_token()).transpose()?.unwrap_or_default(),
             (Some((machine, _)), false) => {
                 let name = match scope {
                     TokenScope::Agent => "token",
@@ -2173,7 +2189,9 @@ impl CoreClient {
             .build()
             .context("failed to build reqwest client")?;
 
-        let address = if config.is_auto() {
+        let address = if container.is_some() {
+            Address::Container { default_port: config.port }
+        } else if config.is_auto() {
             Address::Auto {
                 host: config.host.clone(),
                 port: config.port,
@@ -2188,6 +2206,7 @@ impl CoreClient {
             token,
             token_explicit,
             store_dirs,
+            container,
             trust: Arc::new(tokio::sync::Mutex::new(None)),
             scope,
             lease: Arc::new(Mutex::new(HeldLease::default())),
@@ -2222,6 +2241,13 @@ impl CoreClient {
                             url.clone(),
                             TopologyClass::Local,
                         ))
+                    }
+                    Address::Container { default_port } => {
+                        let container = self.container.as_ref().ok_or_else(|| anyhow!("container address without container mode"))?;
+                        return Ok::<(String, TopologyClass), anyhow::Error>((
+                            container.core_base_url(*default_port)?,
+                            TopologyClass::Remote,
+                        ));
                     }
                     Address::Auto { host, port } => (host.as_deref(), *port),
                 };
@@ -2629,6 +2655,12 @@ impl CoreClient {
     }
 
     fn machine_path(&self, name: &str) -> Result<PathBuf> {
+        if let Some(c) = &self.container {
+            return Ok(match name {
+                "core-fingerprint" => c.fingerprint_path(),
+                _ => c.agent_token_path(),
+            });
+        }
         match &self.store_dirs {
             Some((m, _)) => Ok(m.join(name)),
             None => crate::token_discovery::machine_file(name),
@@ -2636,6 +2668,9 @@ impl CoreClient {
     }
 
     fn dev_path(&self, name: &str) -> Result<PathBuf> {
+        if let Some(c) = &self.container {
+            return Ok(c.dev_token_path());
+        }
         match &self.store_dirs {
             Some((_, d)) => Ok(d.join(name)),
             None => crate::token_discovery::dev_file(name),

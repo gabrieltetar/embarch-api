@@ -52,6 +52,7 @@ serde_json = "1.0.150"
 # cadence are `tokio::time::timeout`/`sleep` here instead.
 tokio = { version = "1.53.0", features = ["sync", "fs", "process", "time"] }
 tracing = "0.1.44"
+toml = "1.1"
 
 [dev-dependencies]
 # Only for the manifest-beside-the-artifact test, which needs a real directory

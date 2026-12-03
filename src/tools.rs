@@ -1537,6 +1537,7 @@ impl EmbarchApi {
                 // Decision 109: which token this client sends (mode), the fingerprint of the
                 // Core answering and whether it is the installed one.
                 "attestation": self.core.attestation().await,
+                "container": self.core.container_name(),
                 "status": status.status,
                 "probes": status.probes.iter().map(|p| serde_json::json!({
                     "identifier": p.identifier,

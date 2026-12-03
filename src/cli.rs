@@ -798,7 +798,8 @@ async fn status(core: &CoreClient, json: bool) -> i32 {
                 format!("core status: {}\n{}", status.status, probe_lines.join("\n"))
             };
             let attestation = core.attestation().await;
-            let human = format!("{human}\n{}\nembarch-api {}", attestation.human(), crate::build_info::VERSION_LINE);
+            let container_line = core.container_name().map(|n| format!("\ncontainer: {n}")).unwrap_or_default();
+            let human = format!("{human}{container_line}\n{}\nembarch-api {}", attestation.human(), crate::build_info::VERSION_LINE);
 
             finish(
                 json,
@@ -810,6 +811,7 @@ async fn status(core: &CoreClient, json: bool) -> i32 {
                     "api_build": crate::build_info::json(),
                     // Decision 109: which token this client sends and why.
                     "attestation": attestation,
+                    "container": core.container_name(),
                 }),
                 human,
             )
