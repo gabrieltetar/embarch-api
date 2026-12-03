@@ -799,7 +799,8 @@ async fn status(core: &CoreClient, json: bool) -> i32 {
             };
             let attestation = core.attestation().await;
             let container_line = core.container_name().map(|n| format!("\ncontainer: {n}")).unwrap_or_default();
-            let human = format!("{human}{container_line}\n{}\nembarch-api {}", attestation.human(), crate::build_info::VERSION_LINE);
+            let statement_line = embarch_api::publish::container_statement_line(status.statement.as_ref());
+            let human = format!("{human}{container_line}\n{statement_line}\n{}\nembarch-api {}", attestation.human(), crate::build_info::VERSION_LINE);
 
             finish(
                 json,
@@ -812,6 +813,8 @@ async fn status(core: &CoreClient, json: bool) -> i32 {
                     // Decision 109: which token this client sends and why.
                     "attestation": attestation,
                     "container": core.container_name(),
+                    "statement": status.statement,
+                    "statement_line": statement_line,
                 }),
                 human,
             )
@@ -1343,7 +1346,13 @@ async fn core_key(core: &CoreClient, json: bool) -> i32 {
 /// `verify <zip>`: no config, no Core. Exit 1 on a failed check.
 #[cfg(feature = "pdf")]
 pub fn verify(zip: &Path, public_key: &str, attested: Option<&str>, json: bool) -> i32 {
-    let opts = embarch_api::verify::Options { public_key_hex: public_key, attested_fingerprint: attested };
+    let in_container = embarch_core_client::container::detect(Path::new("/")).ok().flatten().is_some();
+    let file = if attested.is_some() {
+        None
+    } else {
+        std::env::current_dir().ok().and_then(|cwd| embarch_api::verify::FileFingerprint::find(&cwd, in_container))
+    };
+    let opts = embarch_api::verify::Options { public_key_hex: public_key, attested_fingerprint: attested, file_fingerprint: file.as_ref() };
     match embarch_api::verify::run(zip, &opts) {
         Ok(r) => finish(json, r.ok(), r.to_json(), r.to_text()),
         Err(e) => error_result(json, format!("verify failed: {e:#}")),

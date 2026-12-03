@@ -350,7 +350,7 @@ fn resign(k: &SigningKey, core: &BTreeMap<String, String>, files: &mut BTreeMap<
 fn check(files: &BTreeMap<String, Vec<u8>>, k: &SigningKey) -> Report {
     let path = tmp("check").join("z.zip");
     write_zip(&path, files);
-    verify::run(&path, &Options { public_key_hex: &pub_hex(k), attested_fingerprint: None }).unwrap()
+    verify::run(&path, &Options { public_key_hex: &pub_hex(k), attested_fingerprint: None, file_fingerprint: None }).unwrap()
 }
 
 fn status(r: &Report, id: u8) -> Status {

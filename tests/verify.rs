@@ -309,7 +309,7 @@ async fn published_from(k: &SigningKey, report: Option<&str>, core: BTreeMap<Str
 fn check(files: &BTreeMap<String, Vec<u8>>, tag: &str, public_key: &str, attested: Option<&str>) -> Report {
     let path = tmp(tag).join("z.zip");
     write_zip(&path, files);
-    verify::run(&path, &Options { public_key_hex: public_key, attested_fingerprint: attested }).unwrap()
+    verify::run(&path, &Options { public_key_hex: public_key, attested_fingerprint: attested, file_fingerprint: None }).unwrap()
 }
 
 fn status(r: &Report, id: u8) -> Status {
@@ -705,4 +705,58 @@ async fn check_6_reads_the_attestation_by_the_signed_records_mode_and_release() 
     assert_eq!(status(&check(&m1, "rel-m1", &pub_hex(&k), None), 6), Status::Pass);
     let appendix = String::from_utf8(m1["appendix.typ"].clone()).unwrap();
     assert!(appendix.contains("Core attested") && !appendix.contains("Core mode"), "{appendix}");
+}
+
+fn check_with_file(files: &BTreeMap<String, Vec<u8>>, tag: &str, public_key: &str, explicit: Option<&str>, file: Option<&verify::FileFingerprint>) -> Report {
+    let path = tmp(tag).join("z.zip");
+    write_zip(&path, files);
+    verify::run(&path, &Options { public_key_hex: public_key, attested_fingerprint: explicit, file_fingerprint: file }).unwrap()
+}
+
+fn repo_with_fingerprint(tag: &str, text: &str) -> PathBuf {
+    let repo = tmp(tag);
+    std::fs::create_dir_all(repo.join("embarch")).unwrap();
+    std::fs::write(repo.join("embarch/core-fingerprint"), text).unwrap();
+    repo.join("src")
+}
+
+#[tokio::test]
+async fn the_repos_core_fingerprint_attests_only_where_it_is_protected() {
+    let k = key(7);
+    let files = published(&k).await;
+    let fp = sha(k.verifying_key().as_bytes());
+    let spaced = format!("{}\n", fp.to_uppercase().as_bytes().chunks(8).map(|c| std::str::from_utf8(c).unwrap()).collect::<Vec<_>>().join(":"));
+    let start = repo_with_fingerprint("fpfile", &spaced);
+
+    let protected = verify::FileFingerprint::find(&start, true).unwrap();
+    let r = check_with_file(&files, "fp-container", &pub_hex(&k), None, Some(&protected));
+    assert!(r.attested, "{}", r.to_text());
+    assert!(r.to_text().contains("fingerprint from embarch/core-fingerprint, read-only in this container"), "{}", r.to_text());
+    assert!(r.to_json()["fingerprint_source"].as_str().unwrap().contains("read-only in this container"));
+
+    let open = verify::FileFingerprint::find(&start, false).unwrap();
+    let r = check_with_file(&files, "fp-host", &pub_hex(&k), None, Some(&open));
+    assert!(!r.attested, "{}", r.to_text());
+    assert!(r.to_text().contains("matches embarch/core-fingerprint") && r.to_text().contains("fingerprint not protected here: the agent shares this account and could have rewritten the file"));
+    assert!(r.to_text().contains("origin unattested"));
+
+    let r = check_with_file(&files, "fp-other-key", &pub_hex(&key(9)), None, Some(&protected));
+    assert!(!r.attested && r.to_text().contains("does not match embarch/core-fingerprint"), "{}", r.to_text());
+}
+
+#[tokio::test]
+async fn an_explicit_fingerprint_wins_over_the_file_and_no_file_is_as_before() {
+    let k = key(7);
+    let files = published(&k).await;
+    let fp = sha(k.verifying_key().as_bytes());
+    let start = repo_with_fingerprint("fpwin", &format!("{}\n", "0".repeat(64)));
+    let wrong_file = verify::FileFingerprint::find(&start, true).unwrap();
+    let r = check_with_file(&files, "win-explicit", &pub_hex(&k), Some(&fp), Some(&wrong_file));
+    assert!(r.attested && r.fingerprint_source.is_none());
+    let r = check_with_file(&files, "win-bad-explicit", &pub_hex(&k), Some(&"0".repeat(64)), None);
+    assert!(!r.attested);
+
+    let r = check_with_file(&files, "none", &pub_hex(&k), None, None);
+    assert!(!r.attested && r.fingerprint_source.is_none());
+    assert!(verify::FileFingerprint::find(&tmp("fpnone").join("src"), true).is_none());
 }

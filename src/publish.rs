@@ -104,6 +104,16 @@ pub fn utc_date(unix: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+/// The container statement on `/status`, as `status` prints it.
+pub fn container_statement_line(statement: Option<&Value>) -> String {
+    let Some(s) = statement else { return "no container stated".to_string() };
+    match (s["stated"].as_bool(), s["agent_in_container"].as_bool()) {
+        (Some(true), Some(true)) => format!("agent in a container: stated {}", s["date"].as_i64().map(|ms| utc_date(ms / 1000)).unwrap_or_default()),
+        (Some(true), Some(false)) => format!("agent not in a container: stated {}", s["date"].as_i64().map(|ms| utc_date(ms / 1000)).unwrap_or_default()),
+        _ => "no container stated".to_string(),
+    }
+}
+
 /// Lowercase ASCII letters and digits, runs of anything else one `-`.
 pub fn slug(name: &str) -> String {
     let mut out = String::new();

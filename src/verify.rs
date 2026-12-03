@@ -99,6 +99,7 @@ pub struct Report {
     pub verified_by: &'static str,
     pub key_fingerprint: String,
     pub attested: bool,
+    pub fingerprint_source: Option<String>,
     pub checks: Vec<Check>,
 }
 
@@ -117,6 +118,7 @@ impl Report {
             "success": self.ok(), "complete": self.complete(), "zip": self.zip,
             "produced_by_embarch_api": self.produced_by, "verified_by_embarch_api": self.verified_by,
             "key_fingerprint": self.key_fingerprint, "attested": self.attested,
+            "fingerprint_source": self.fingerprint_source,
             "origin": if self.attested { "attested" } else { UNATTESTED },
             "checks": self.checks.iter().map(|c| json!({
                 "check": c.id, "name": c.name, "status": c.status.word(),
@@ -134,6 +136,9 @@ impl Report {
             self.key_fingerprint,
             if self.attested { "attested" } else { UNATTESTED }
         ));
+        if let Some(source) = &self.fingerprint_source {
+            o.push_str(&format!("  {source}\n"));
+        }
         for c in &self.checks {
             o.push_str(&format!("check {} ({}): {}\n", c.id, c.name, c.status.word()));
             for l in &c.compared {
@@ -154,12 +159,51 @@ impl Report {
     }
 }
 
+pub const REPO_FINGERPRINT_FILE: &str = "embarch/core-fingerprint";
+
+#[derive(Debug, Clone)]
+pub struct FileFingerprint {
+    pub path: String,
+    pub fingerprint: String,
+    pub protected: bool,
+}
+
+impl FileFingerprint {
+    pub fn find(start: &Path, protected: bool) -> Option<Self> {
+        start.ancestors().find_map(|dir| {
+            let path = dir.join(REPO_FINGERPRINT_FILE);
+            let text = std::fs::read_to_string(&path).ok()?;
+            let fingerprint: String = text.chars().filter(|c| c.is_ascii_hexdigit()).map(|c| c.to_ascii_lowercase()).collect();
+            (!fingerprint.is_empty()).then(|| FileFingerprint { path: path.display().to_string(), fingerprint, protected })
+        })
+    }
+
+    fn judge(&self, key_fingerprint: &str) -> (bool, String) {
+        if self.fingerprint != key_fingerprint {
+            return (false, format!("the key does not match {REPO_FINGERPRINT_FILE} ({})", self.path));
+        }
+        if self.protected {
+            (true, format!("fingerprint from {REPO_FINGERPRINT_FILE}, read-only in this container ({})", self.path))
+        } else {
+            (
+                false,
+                format!(
+                    "matches {REPO_FINGERPRINT_FILE} ({}); fingerprint not protected here: the agent shares this account and could have rewritten the file",
+                    self.path
+                ),
+            )
+        }
+    }
+}
+
 pub struct Options<'a> {
     /// Core's public key, 64 hex characters: the one whose SHA-256 is the key
     /// fingerprint, got from the engineer and never from the zip.
     pub public_key_hex: &'a str,
     /// The attested fingerprint from Core's elevated install, when the reader has one.
     pub attested_fingerprint: Option<&'a str>,
+    /// The repo's `embarch/core-fingerprint`, used only when no explicit fingerprint is given.
+    pub file_fingerprint: Option<&'a FileFingerprint>,
 }
 
 pub(crate) fn sha(bytes: &[u8]) -> String {
@@ -256,7 +300,14 @@ pub fn verify_zip(path: &Path, opts: &Options) -> Result<Report> {
         .ok_or_else(|| anyhow!("--public-key must be 64 hex characters (Core's raw Ed25519 public key)"))?;
     let key = VerifyingKey::from_bytes(&key_bytes).map_err(|e| anyhow!("--public-key is not an Ed25519 key: {e}"))?;
     let fingerprint = sha(&key_bytes);
-    let attested = opts.attested_fingerprint.is_some_and(|a| a.trim().eq_ignore_ascii_case(&fingerprint));
+    let (attested, fingerprint_source) = match (opts.attested_fingerprint, opts.file_fingerprint) {
+        (Some(a), _) => (a.trim().eq_ignore_ascii_case(&fingerprint), None),
+        (None, Some(f)) => {
+            let (attested, note) = f.judge(&fingerprint);
+            (attested, Some(note))
+        }
+        (None, None) => (false, None),
+    };
     let files = read_zip(path)?;
 
     if crate::verify_test::is_test_zip(&files) {
@@ -266,6 +317,7 @@ pub fn verify_zip(path: &Path, opts: &Options) -> Result<Report> {
             verified_by: env!("CARGO_PKG_VERSION"),
             key_fingerprint: fingerprint.clone(),
             attested,
+            fingerprint_source: fingerprint_source.clone(),
             checks: crate::verify_test::checks(&files, &key, &fingerprint, attested),
         });
     }
@@ -290,6 +342,7 @@ pub fn verify_zip(path: &Path, opts: &Options) -> Result<Report> {
         verified_by: env!("CARGO_PKG_VERSION"),
         key_fingerprint: fingerprint,
         attested,
+        fingerprint_source,
         checks,
     })
 }

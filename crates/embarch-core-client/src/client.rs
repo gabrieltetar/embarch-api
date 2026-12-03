@@ -138,6 +138,11 @@ pub struct StatusResponse {
     /// `None` for a Core predating it.
     #[serde(default)]
     pub keyid: Option<String>,
+    /// The engineer's statement of where the agent runs, as `/status` carries
+    /// it (`{stated, agent_in_container, date, seq}`). `None` for a Core
+    /// predating it.
+    #[serde(default)]
+    pub statement: Option<serde_json::Value>,
 }
 
 /// `GET /status`'s body as Core serves it, before [`StatusResponse`] folds the
@@ -160,6 +165,8 @@ struct StatusWire {
     mode: Option<String>,
     #[serde(default)]
     keyid: Option<String>,
+    #[serde(default)]
+    statement: Option<serde_json::Value>,
 }
 
 impl From<StatusWire> for StatusResponse {
@@ -172,6 +179,7 @@ impl From<StatusWire> for StatusResponse {
             last_images: w.last_images,
             mode: w.mode,
             keyid: w.keyid,
+            statement: w.statement,
         }
     }
 }
