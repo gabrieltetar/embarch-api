@@ -3800,6 +3800,21 @@ impl CoreClient {
         self.send(self.client.put(url).json(&serde_json::json!({ "name": name })), self.status_timeout).await
     }
 
+    pub async fn statement(&self) -> Result<serde_json::Value> {
+        let url = format!("{}/statement", self.base_url().await?);
+        self.send(self.client.get(url), self.status_timeout).await
+    }
+
+    pub async fn statement_card(&self) -> Result<serde_json::Value> {
+        let url = format!("{}/statement/card", self.base_url().await?);
+        self.send(self.client.get(url), self.status_timeout).await
+    }
+
+    pub async fn put_statement(&self, agent_in_container: bool, nonce: &str) -> Result<serde_json::Value> {
+        let url = format!("{}/statement", self.base_url().await?);
+        self.send(self.client.put(url).json(&serde_json::json!({ "agent_in_container": agent_in_container, "nonce": nonce })), self.status_timeout).await
+    }
+
     /// `PUT /call-log/quota` with `{quota_bytes}` (core decision 161): `{quota_bytes,
     /// previous_bytes, size_bytes}`; `400` for 0, `403` for the agent's token. Only the person's surface calls this.
     pub async fn set_call_log_quota(&self, quota_bytes: u64) -> Result<serde_json::Value> {

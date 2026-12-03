@@ -49,6 +49,12 @@ pub enum PersonAction {
     },
     /// Declare your name.
     Name { name: String },
+    /// Show Core's statement of where the agent runs; with `--container`, make or clear it.
+    Statement {
+        /// `yes`: the agent runs in a container; `no`: clear the statement.
+        #[arg(long, value_parser = ["yes", "no"])]
+        container: Option<String>,
+    },
     /// Raise (or set) the call log's quota: bytes, or a suffix as in `2GiB`.
     CallLogQuota {
         #[arg(value_parser = parse_size)]
@@ -96,10 +102,19 @@ impl Outcome {
 
 /// Runs one act with the person's token, reading the `yes` from stdin; the process exit code.
 pub async fn run(action: PersonAction, json: bool, core: &CoreConfig) -> i32 {
+    if matches!(action, PersonAction::Statement { .. }) {
+        if let Some(message) = statement_refusal(std::path::Path::new("/")) {
+            return finish(Outcome::failed(message), json);
+        }
+    }
     let outcome = match CoreClient::new_with_scope(core, TokenScope::Person) {
         Ok(client) => act(&client, action, &mut std::io::stdin().lock()).await,
         Err(e) => Outcome::failed(format!("person: {e:#}")),
     };
+    finish(outcome, json)
+}
+
+fn finish(outcome: Outcome, json: bool) -> i32 {
     let code = if outcome.sent { 0 } else { 1 };
     if json {
         println!("{}", embarch_api::json_out::pretty(outcome.value));
@@ -129,6 +144,7 @@ async fn act(client: &CoreClient, action: PersonAction, input: &mut dyn BufRead)
             }
             result(client.declare_person(&name).await, "the name is declared")
         }
+        PersonAction::Statement { container } => statement(client, container.as_deref(), input).await,
         PersonAction::CallLogQuota { size } => call_log_quota(client, size, input).await,
     }
 }
@@ -162,6 +178,40 @@ async fn call_log_quota(client: &CoreClient, size: u64, input: &mut dyn BufRead)
             })
         }
     }
+}
+
+fn statement_refusal(root: &std::path::Path) -> Option<String> {
+    let mode = embarch_core_client::container::detect(root).ok().flatten()?;
+    Some(format!("person statement: this is the agent's container ({}); make the statement from your own terminal, outside it", mode.name()))
+}
+
+fn stated_line(state: &Value) -> String {
+    match (state["stated"].as_bool(), state["agent_in_container"].as_bool()) {
+        (Some(true), Some(in_container)) => format!("container stated: {} (date {})", if in_container { "yes" } else { "no" }, state["date"]),
+        _ => "no container stated".to_string(),
+    }
+}
+
+async fn statement(client: &CoreClient, container: Option<&str>, input: &mut dyn BufRead) -> Outcome {
+    let Some(container) = container else {
+        return match client.statement().await {
+            Ok(state) => Outcome { sent: true, human: stated_line(&state), value: json!({ "success": true, "sent": false, "response": state }) },
+            Err(e) => Outcome::failed(format!("{e:#}")),
+        };
+    };
+    let in_container = container == YES;
+    let card = match client.statement_card().await {
+        Ok(c) => c,
+        Err(e) => return Outcome::failed(format!("{e:#}")),
+    };
+    let Some(nonce) = card["nonce"].as_str() else {
+        return Outcome::failed("nothing to state: Core issued no nonce".to_string());
+    };
+    let shown = json!({ "statement": card["statement"], "text": card["text"], "your_statement": { "agent_in_container": in_container } });
+    if !ask(&shown, "make this statement", input) {
+        return Outcome::declined("the statement");
+    }
+    result(client.put_statement(in_container, nonce).await, if in_container { "the container is stated" } else { "the container statement is cleared" })
 }
 
 async fn confirm(client: &CoreClient, hash: &str, input: &mut dyn BufRead) -> Outcome {
@@ -296,6 +346,17 @@ mod tests {
         assert!(text.contains("n: 3"), "{text}");
         assert!(text.contains("- \"a\""), "{text}");
         assert!(!text.contains("secret"), "{text}");
+    }
+
+    #[test]
+    fn the_statement_is_refused_inside_a_container_before_any_token_is_read() {
+        let root = std::env::temp_dir().join(format!("person-cli-ctr-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("etc/embarch-agent")).unwrap();
+        assert_eq!(statement_refusal(&root), None);
+        std::fs::write(root.join("etc/embarch-agent/container.toml"), "name = \"fw-agent\"\n").unwrap();
+        let message = statement_refusal(&root).unwrap();
+        assert!(message.contains("your own terminal"), "{message}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

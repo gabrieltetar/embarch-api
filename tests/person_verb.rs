@@ -33,6 +33,8 @@ fn core_with_quota(quota: Behavior) -> Behavior {
             ("/study/run-1/prompt".into(), reply(200, json!({ "study_id": "run-1", "prompt_id": 3, "answer": "confirmed", "answered_by": "cli", "status": "recorded" }))),
             ("/units/DUT-1".into(), reply(200, json!({ "ok": true }))),
             ("/person".into(), reply(200, json!({ "ok": true }))),
+            ("/statement/card".into(), reply(200, json!({ "statement": { "stated": false }, "text": "The agent runs in a container", "nonce": "n-stmt", "expires_utc_ms": 9 }))),
+            ("/statement".into(), Behavior::Reply { status: 200, reason: "x".into(), content_type: "application/json".into(), body: json!({ "stated": true, "agent_in_container": true, "date": "2026-12-03", "seq": 4 }).to_string() }),
         ],
         otherwise: Box::new(reply(404, json!("no"))),
     }
@@ -190,14 +192,53 @@ async fn anything_but_a_typed_yes_sends_nothing() {
     }
 }
 
+#[tokio::test]
+async fn statement_states_or_clears_with_the_persons_token_and_the_cards_nonce() {
+    for (flag, want) in [("yes", true), ("no", false)] {
+        let run = person(&["statement", "--container", flag], "yes\n").await;
+        assert!(run.ok, "{}", run.stderr);
+        assert!(run.requests.iter().all(|r| bearer(r) == format!("Bearer {PERSON}")), "{:?}", run.requests);
+        assert!(run.stderr.contains("The agent runs in a container"), "{}", run.stderr);
+        assert!(!run.stderr.contains("n-stmt"), "the nonce is not shown");
+        let w = run.writes();
+        assert_eq!((w.len(), w[0].method.as_str(), w[0].path()), (1, "PUT", "/statement"));
+        assert_eq!(body(w[0]), json!({ "agent_in_container": want, "nonce": "n-stmt" }));
+    }
+}
+
+#[tokio::test]
+async fn statement_without_a_typed_yes_sends_nothing() {
+    for input in ["", "\n", "no\n", "y\n", "YES\n"] {
+        let run = person(&["statement", "--container", "yes"], input).await;
+        assert!(!run.ok, "{input:?}");
+        assert!(run.writes().is_empty(), "{input:?}");
+    }
+}
+
+#[tokio::test]
+async fn statement_alone_prints_core_s_state_and_sends_nothing() {
+    let run = person(&["statement"], "").await;
+    assert!(run.ok, "{}", run.stderr);
+    assert!(run.writes().is_empty());
+    let none = person_on(Behavior::Router { routes: vec![("/statement".into(), reply(200, json!({ "stated": false })))], otherwise: Box::new(reply(404, json!("no"))) }, &["statement"], "").await;
+    assert!(none.ok && none.writes().is_empty());
+}
+
+#[tokio::test]
+async fn statement_rejects_a_value_that_is_not_yes_or_no() {
+    let run = person(&["statement", "--container", "maybe"], "yes\n").await;
+    assert!(!run.ok);
+    assert!(run.requests.is_empty());
+}
+
 /// The MCP server registers no tool for any of these acts and never builds the person's client.
 #[test]
 fn the_mcp_server_registers_none_of_them() {
     let tools = include_str!("../src/tools.rs");
-    for needle in ["person_cli", "TokenScope::Person", "declare_unit", "declare_person", "confirmation_card", ".confirm(", "test_run_go"] {
+    for needle in ["person_cli", "TokenScope::Person", "declare_unit", "declare_person", "confirmation_card", ".confirm(", "test_run_go", "statement_card", "put_statement"] {
         assert!(!tools.contains(needle), "src/tools.rs names {needle}");
     }
-    let banned = ["person", "confirm", "go", "answer", "unit", "name", "declare_unit", "declare_person", "confirm_definition", "give_go"];
+    let banned = ["person", "confirm", "go", "answer", "unit", "name", "declare_unit", "declare_person", "statement", "confirm_definition", "give_go"];
     let mut lines = tools.lines();
     while let Some(line) = lines.next() {
         if line.trim_start().starts_with("#[tool(description") {
