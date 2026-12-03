@@ -39,9 +39,19 @@ impl Bench {
     }
 
     fn domains(&self, names: &[&str]) {
+        self.domains_with_flash_order(names, &[]);
+    }
+
+    fn domains_with_flash_order(&self, names: &[&str], flash_order: &[&str]) {
         let mut yaml = format!("default: app\nbuild_dir: {}\ndomains:\n", self.build.display());
         for name in names {
             yaml.push_str(&format!("  - name: {name}\n    build_dir: {}/{name}\n", self.build.display()));
+        }
+        if !flash_order.is_empty() {
+            yaml.push_str("flash_order:\n");
+            for name in flash_order {
+                yaml.push_str(&format!("  - {name}\n"));
+            }
         }
         std::fs::write(self.build.join("domains.yaml"), yaml).unwrap();
     }
@@ -94,6 +104,35 @@ async fn a_sysbuild_build_flashes_mcuboot_then_the_signed_app_in_domains_order()
     assert_eq!(paths(&sent), vec![mcuboot.display().to_string(), signed.display().to_string()]);
     let printed: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(printed["firmware_paths"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn flash_order_wins_over_the_order_domains_are_listed_in() {
+    let mock = MockCore::start(ok_core()).await;
+    let bench = Bench::new(&mock);
+    let mcuboot = bench.image("mcuboot", "zephyr.hex");
+    let signed = bench.image("app", "zephyr.signed.hex");
+    bench.domains_with_flash_order(&["app", "mcuboot"], &["mcuboot", "app"]);
+    let out = bench.run(&["flash-dev-bench", "--erase"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    let sent = flashes(&mock.requests());
+    assert_eq!(paths(&sent), vec![mcuboot.display().to_string(), signed.display().to_string()]);
+    assert_eq!(sent[0]["erase"], json!(true));
+    assert_ne!(sent[1]["erase"], json!(true));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_flash_order_naming_an_unlisted_domain_is_refused_and_nothing_is_flashed() {
+    let mock = MockCore::start(ok_core()).await;
+    let bench = Bench::new(&mock);
+    bench.image("mcuboot", "zephyr.hex");
+    bench.image("app", "zephyr.signed.hex");
+    bench.domains_with_flash_order(&["app", "mcuboot"], &["mcuboot", "app", "net"]);
+    let out = bench.run(&["flash-dev-bench"]);
+    assert!(!out.status.success());
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(text.contains("flash_order") && text.contains("`net`"), "{text}");
+    assert!(flashes(&mock.requests()).is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]

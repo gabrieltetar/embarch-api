@@ -859,6 +859,26 @@ pub fn artifact_path(build_dir: &Path, flash_format: &str) -> PathBuf {
 struct Domains {
     default: String,
     domains: Vec<Domain>,
+    #[serde(default)]
+    flash_order: Vec<String>,
+}
+
+fn domains_in_flash_order<'a>(domains: &'a Domains, domains_file: &Path) -> Result<Vec<&'a Domain>> {
+    if domains.flash_order.is_empty() {
+        return Ok(domains.domains.iter().collect());
+    }
+    domains
+        .flash_order
+        .iter()
+        .map(|name| {
+            domains.domains.iter().find(|d| &d.name == name).with_context(|| {
+                format!(
+                    "{} names `{name}` in its flash_order but lists no domain by that name",
+                    domains_file.display()
+                )
+            })
+        })
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -884,7 +904,7 @@ pub fn sysbuild_images(build_dir: &Path, flash_format: &str) -> Result<Option<Ve
         anyhow::bail!("{} lists no domains, so there is no image to flash", domains_file.display());
     }
     let mut images = Vec::new();
-    for domain in &domains.domains {
+    for domain in domains_in_flash_order(&domains, &domains_file)? {
         let zephyr_dir = domain.build_dir.join("zephyr");
         let signed = zephyr_dir.join(format!("zephyr.signed.{flash_format}"));
         let plain = zephyr_dir.join(format!("zephyr.{flash_format}"));
