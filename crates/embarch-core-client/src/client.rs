@@ -471,6 +471,10 @@ struct SetDevBenchLinkRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     control_port: Option<UsbPortId>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    clear_serial: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    clear_interface: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     clear_control_port: bool,
 }
 
@@ -4160,12 +4164,26 @@ impl CoreClient {
         serial: Option<&str>,
         interface: Option<u8>,
         control_port: Option<&UsbPortId>,
+        clear_serial: bool,
+        clear_interface: bool,
         clear_control_port: bool,
     ) -> Result<()> {
-        if serial.is_none() && interface.is_none() && control_port.is_none() && !clear_control_port {
+        if serial.is_none()
+            && interface.is_none()
+            && control_port.is_none()
+            && !clear_serial
+            && !clear_interface
+            && !clear_control_port
+        {
             return Err(anyhow!(
-                "set_dev_bench_link needs at least one of serial, interface, control_port or clear_control_port"
+                "set_dev_bench_link needs at least one of serial, interface, control_port, clear_serial, clear_interface or clear_control_port"
             ));
+        }
+        if serial.is_some() && clear_serial {
+            return Err(anyhow!("serial and clear_serial contradict each other"));
+        }
+        if interface.is_some() && clear_interface {
+            return Err(anyhow!("interface and clear_interface contradict each other"));
         }
         if control_port.is_some() && clear_control_port {
             return Err(anyhow!("control_port and clear_control_port contradict each other"));
@@ -4175,6 +4193,8 @@ impl CoreClient {
             serial: serial.map(str::to_string),
             interface,
             control_port: control_port.cloned(),
+            clear_serial,
+            clear_interface,
             clear_control_port,
         };
         self.send_no_content(self.client.post(url).json(&body), self.status_timeout)

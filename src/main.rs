@@ -1178,6 +1178,12 @@ pub enum Commands {
         /// (the nRF54L15DK's own case, interface 2).
         #[arg(long)]
         interface: Option<u8>,
+        /// Forget a recorded link serial; detection returns to the enrolled probe's own.
+        #[arg(long, conflicts_with = "serial")]
+        clear_serial: bool,
+        /// Forget a recorded link interface.
+        #[arg(long, conflicts_with = "interface")]
+        clear_interface: bool,
         /// USB vendor ID of a CDC control port, hexadecimal (2fe3 or 0x2fe3).
         /// Detection then finds the bench by it, not by the SEGGER VID.
         #[arg(long, requires = "control_pid")]

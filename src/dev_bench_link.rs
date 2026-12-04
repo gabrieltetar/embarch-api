@@ -31,6 +31,8 @@ pub struct LinkArgs {
     pub serial: Option<String>,
     pub interface: Option<u8>,
     pub control_port: Option<ControlPortArg>,
+    pub clear_serial: bool,
+    pub clear_interface: bool,
     pub clear_control_port: bool,
 }
 
@@ -54,7 +56,7 @@ impl ControlPortArg {
 }
 
 /// Posts the link, or says why it will not: Core's own refusals (none of the
-/// four given, `control_port` with `clear_control_port`) are checked here
+/// six given, or a fact both set and cleared) are checked here
 /// rather than spent on a round trip. The `Ok` value is the success JSON both
 /// front-ends report.
 pub async fn apply(core: &CoreClient, args: &LinkArgs) -> Result<serde_json::Value, String> {
@@ -62,13 +64,28 @@ pub async fn apply(core: &CoreClient, args: &LinkArgs) -> Result<serde_json::Val
     if control.is_some() && args.clear_control_port {
         return Err("control_port and clear_control_port contradict each other".to_string());
     }
-    core.set_dev_bench_link(args.serial.as_deref(), args.interface, control.as_ref(), args.clear_control_port)
-        .await
+    if args.serial.is_some() && args.clear_serial {
+        return Err("serial and clear_serial contradict each other".to_string());
+    }
+    if args.interface.is_some() && args.clear_interface {
+        return Err("interface and clear_interface contradict each other".to_string());
+    }
+    core.set_dev_bench_link(
+        args.serial.as_deref(),
+        args.interface,
+        control.as_ref(),
+        args.clear_serial,
+        args.clear_interface,
+        args.clear_control_port,
+    )
+    .await
         .map_err(|e| format!("{e:#}"))?;
     Ok(serde_json::json!({
         "serial": args.serial,
         "interface": args.interface,
         "control_port": control,
+        "clear_serial": args.clear_serial,
+        "clear_interface": args.clear_interface,
         "clear_control_port": args.clear_control_port,
     }))
 }

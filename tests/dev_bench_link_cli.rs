@@ -91,3 +91,20 @@ async fn a_core_refusal_is_reported() {
     let (out, _) = run(400, &["--clear-control-port"]).await;
     assert!(!out.status.success());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn clear_serial_and_clear_interface_are_sent_to_core() {
+    let (out, reqs) = run(204, &["--clear-serial", "--clear-interface"]).await;
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(posted(&reqs), json!({"clear_serial": true, "clear_interface": true}));
+    let stdout: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(stdout.to_string().contains("clear_serial"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn setting_and_clearing_the_same_fact_is_refused_before_any_request() {
+    let (out, reqs) = run(204, &["--serial", "BR1", "--clear-serial"]).await;
+    assert!(!out.status.success() && reqs.is_empty());
+    let (out, reqs) = run(204, &["--interface", "2", "--clear-interface"]).await;
+    assert!(!out.status.success() && reqs.is_empty());
+}

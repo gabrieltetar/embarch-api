@@ -469,6 +469,8 @@ async fn run_command(command: Commands, json: bool, config: Arc<Config>, core: C
             control_pid,
             control_serial,
             control_interface,
+            clear_serial,
+            clear_interface,
             clear_control_port,
         } => {
             let control_port = control_vid.zip(control_pid).map(|(vid, pid)| crate::dev_bench_link::ControlPortArg {
@@ -477,7 +479,7 @@ async fn run_command(command: Commands, json: bool, config: Arc<Config>, core: C
                 serial: control_serial,
                 interface: control_interface,
             });
-            let args = crate::dev_bench_link::LinkArgs { serial, interface, control_port, clear_control_port };
+            let args = crate::dev_bench_link::LinkArgs { serial, interface, control_port, clear_serial, clear_interface, clear_control_port };
             dev_bench_link(&core, &args, json).await
         }
         // Normally intercepted by `main` before a config is even looked for

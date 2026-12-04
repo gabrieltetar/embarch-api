@@ -1399,6 +1399,14 @@ pub struct DevBenchLinkParams {
     /// SEGGER VID.
     #[serde(default)]
     pub control_port: Option<crate::dev_bench_link::ControlPortArg>,
+    /// Forget a recorded serial and return to the enrolled probe's own.
+    /// Cannot be combined with serial.
+    #[serde(default)]
+    pub clear_serial: bool,
+    /// Forget a recorded interface; detection returns to the probe's own.
+    /// Cannot be combined with interface.
+    #[serde(default)]
+    pub clear_interface: bool,
     /// Forget a recorded control_port and return to detection by the SEGGER
     /// VID. Cannot be combined with control_port.
     #[serde(default)]
@@ -2541,12 +2549,12 @@ impl EmbarchApi {
         }
     }
 
-    #[tool(description = "Declare dev-bench's runtime link via embarch-core's POST /dev-bench/link: the link bridge's USB serial and/or which interface of it, and/or (control_port) the USB identity of a CDC control port, and/or clear_control_port. At least one must be given; control_port with clear_control_port is refused. dev-bench must already be enrolled via enroll_probe first — this only ever amends that existing row. interface answers a question serial structurally cannot: a debug probe exposing two VCOM ports gives both the same USB serial, so only the interface number picks between them (the nRF54L15DK's own case: zephyr,console is uart20, wired to VCOM1 at interface 2). control_port {vid, pid, serial?, interface?} is for a bench whose control link is a native USB CDC port (an nRF52840 DK's own USB port, not its J-Link UART): vid and pid are hexadecimal strings, with or without 0x (decimal is not accepted: 4660 reads as 0x4660), and detection then finds the bench by that identity instead of by the SEGGER VID. Propose the identity to the person and wait for confirmation before enrolling, as enroll_probe does. Your own act only on an unattested Core: on an attested Core this is the person's, Core refuses your token with a person-scope 403, and the person makes it with `embarch-api dev-bench-link --as-person` or in embarch-ui's Topology tab (embarch-api decision 143).")]
+    #[tool(description = "Declare dev-bench's runtime link via embarch-core's POST /dev-bench/link: the link bridge's USB serial and/or which interface of it, and/or (control_port) the USB identity of a CDC control port, and/or clear_serial, clear_interface or clear_control_port (each forgets that declared fact so detection falls back to the enrolled probe's own). At least one must be given; setting and clearing the same fact is refused. dev-bench must already be enrolled via enroll_probe first — this only ever amends that existing row. interface answers a question serial structurally cannot: a debug probe exposing two VCOM ports gives both the same USB serial, so only the interface number picks between them (the nRF54L15DK's own case: zephyr,console is uart20, wired to VCOM1 at interface 2). control_port {vid, pid, serial?, interface?} is for a bench whose control link is a native USB CDC port (an nRF52840 DK's own USB port, not its J-Link UART): vid and pid are hexadecimal strings, with or without 0x (decimal is not accepted: 4660 reads as 0x4660), and detection then finds the bench by that identity instead of by the SEGGER VID. Propose the identity to the person and wait for confirmation before enrolling, as enroll_probe does. Your own act only on an unattested Core: on an attested Core this is the person's, Core refuses your token with a person-scope 403, and the person makes it with `embarch-api dev-bench-link --as-person` or in embarch-ui's Topology tab (embarch-api decision 143).")]
     async fn dev_bench_link(
         &self,
-        Parameters(DevBenchLinkParams { serial, interface, control_port, clear_control_port }): Parameters<DevBenchLinkParams>,
+        Parameters(DevBenchLinkParams { serial, interface, control_port, clear_serial, clear_interface, clear_control_port }): Parameters<DevBenchLinkParams>,
     ) -> Result<CallToolResult, McpError> {
-        let args = crate::dev_bench_link::LinkArgs { serial, interface, control_port, clear_control_port };
+        let args = crate::dev_bench_link::LinkArgs { serial, interface, control_port, clear_serial, clear_interface, clear_control_port };
         match crate::dev_bench_link::apply(&self.core, &args).await {
             Ok(mut v) => {
                 v["linked"] = serde_json::json!(true);
