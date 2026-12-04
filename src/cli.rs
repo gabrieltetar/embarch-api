@@ -954,7 +954,13 @@ async fn flash(
     // Always the WSL2-local path — `core.flash` itself decides whether that
     // can go straight to Core as-is or needs uploading, based on topology
     // (`core_client.rs`'s own doc comment, decision 15).
-    let path = firmware_path.unwrap_or_else(|| resolved.plan.artifact_path.display().to_string());
+    let path = match firmware_path {
+        Some(given) => match crate::firmware_path::absolute_from_current_dir(&given) {
+            Ok(p) => p.display().to_string(),
+            Err(e) => return error_result(json, e),
+        },
+        None => resolved.plan.artifact_path.display().to_string(),
+    };
 
     match core
         .flash(&resolved.chip, &path, &resolved.flash_format, resolved.base_address.as_deref(), resolved.probe_serial.as_deref(), erase)
@@ -1498,7 +1504,10 @@ async fn flash_dev_bench(
     };
 
     let images = match firmware_path {
-        Some(path) => vec![std::path::PathBuf::from(path)],
+        Some(path) => match crate::firmware_path::absolute_from_current_dir(&path) {
+            Ok(p) => vec![p],
+            Err(e) => return error_result(json, e),
+        },
         None => match crate::dev_bench::images_to_flash(dev_bench, &resolved) {
             Ok(images) => images,
             Err(e) => return error_result(json, format!("{e:#}")),

@@ -1614,7 +1614,11 @@ impl EmbarchApi {
             Err(e) => return Err(e),
         };
 
-        if let Some(firmware_path) = &params.firmware_path {
+        if let Some(given_path) = &params.firmware_path {
+            let firmware_path = &match crate::firmware_path::absolute_from_current_dir(given_path) {
+                Ok(p) => p.display().to_string(),
+                Err(e) => return Self::err_text(e),
+            };
             // Bypasses target resolution entirely — still needs a chip,
             // which for a zephyr-west project only resolution can provide,
             // so an override still requires enough of a selection to
@@ -2051,7 +2055,10 @@ impl EmbarchApi {
         };
 
         let images = match firmware_path {
-            Some(path) => vec![std::path::PathBuf::from(path)],
+            Some(path) => match crate::firmware_path::absolute_from_current_dir(&path) {
+                Ok(p) => vec![p],
+                Err(e) => return Self::err_text(e),
+            },
             None => match crate::dev_bench::images_to_flash(dev_bench, &resolved) {
                 Ok(images) => images,
                 Err(e) => return Self::err_text(format!("{e:#}")),
