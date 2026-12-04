@@ -9,6 +9,7 @@ mod cli;
 mod dev_bench;
 mod dev_bench_link;
 mod firmware_path;
+mod halted_after_flash;
 mod fresh_config;
 mod guide;
 mod hil_repo;

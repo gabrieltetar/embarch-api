@@ -1604,7 +1604,7 @@ impl EmbarchApi {
         }
     }
 
-    #[tool(description = "Flash a firmware artifact via embarch-core. Defaults to the resolved artifact_path (configured, or computed at call time for a discovery = \"zephyr-west\" target), or pass firmware_path to flash a specific file without rebuilding — this bypasses the artifact path, but still resolves the target for its chip, so a discovery = \"static\" project still rejects board/variant/revision/app/snippets/extra_args either way.")]
+    #[tool(description = "Flash a firmware artifact via embarch-core. Defaults to the resolved artifact_path (configured, or computed at call time for a discovery = \"zephyr-west\" target), or pass firmware_path to flash a specific file without rebuilding — this bypasses the artifact path, but still resolves the target for its chip, so a discovery = \"static\" project still rejects board/variant/revision/app/snippets/extra_args either way. On an nRF54L target the answer carries next_step = \"reset\": nrfutil leaves the core halted, so call reset to start the image.")]
     async fn flash(
         &self,
         Parameters(params): Parameters<FlashParams>,
@@ -1639,13 +1639,17 @@ impl EmbarchApi {
                 )
                 .await
             {
-                Ok(resp) => Self::ok_json(serde_json::json!({
-                    "flashed": resp.flashed,
-                    "chip": resp.chip,
-                    "erased": resp.erased,
-                    "firmware_path": firmware_path,
-                    "target": resolved.descriptor,
-                })),
+                Ok(resp) => {
+                    let mut value = serde_json::json!({
+                        "flashed": resp.flashed,
+                        "chip": resp.chip,
+                        "erased": resp.erased,
+                        "firmware_path": firmware_path,
+                        "target": resolved.descriptor,
+                    });
+                    crate::halted_after_flash::stamp(&mut value, &resp.chip);
+                    Self::ok_json(value)
+                }
                 Err(e) => Self::err_text(format!("flash failed for '{}': {e:#}", project.name)),
             };
         }
@@ -1664,13 +1668,17 @@ impl EmbarchApi {
             .flash(&resolved.chip, &path, &project.flash_format, resolved.base_address.as_deref(), resolved.probe_serial.as_deref(), params.erase.unwrap_or(false))
             .await
         {
-            Ok(resp) => Self::ok_json(serde_json::json!({
-                "flashed": resp.flashed,
-                "chip": resp.chip,
-                "erased": resp.erased,
-                "firmware_path": path,
-                "target": resolved.descriptor,
-            })),
+            Ok(resp) => {
+                let mut value = serde_json::json!({
+                    "flashed": resp.flashed,
+                    "chip": resp.chip,
+                    "erased": resp.erased,
+                    "firmware_path": path,
+                    "target": resolved.descriptor,
+                });
+                crate::halted_after_flash::stamp(&mut value, &resp.chip);
+                Self::ok_json(value)
+            }
             Err(e) => Self::err_text(format!("flash failed for '{}': {e:#}", project.name)),
         }
     }
@@ -1693,7 +1701,7 @@ impl EmbarchApi {
         }
     }
 
-    #[tool(description = "Build a project and, only if the build succeeds and produces a fresh artifact, flash it via embarch-core. Refuses to flash a stale or failed build. A discovery = \"static\" project rejects board/variant/revision/app/snippets/extra_args rather than discarding them — see build.")]
+    #[tool(description = "Build a project and, only if the build succeeds and produces a fresh artifact, flash it via embarch-core. Refuses to flash a stale or failed build. On an nRF54L target the answer carries next_step = \"reset\": nrfutil leaves the core halted, so call reset to start the image. A discovery = \"static\" project rejects board/variant/revision/app/snippets/extra_args rather than discarding them — see build.")]
     async fn build_and_flash(
         &self,
         Parameters(params): Parameters<TargetParams>,
@@ -1751,14 +1759,18 @@ impl EmbarchApi {
             )
             .await
         {
-            Ok(resp) => Self::ok_json(serde_json::json!({
-                "success": true,
-                "build": build_json,
-                "flashed": resp.flashed,
-                "chip": resp.chip,
-                "erased": resp.erased,
-                "firmware_path": core_firmware_path,
-            })),
+            Ok(resp) => {
+                let mut value = serde_json::json!({
+                    "success": true,
+                    "build": build_json,
+                    "flashed": resp.flashed,
+                    "chip": resp.chip,
+                    "erased": resp.erased,
+                    "firmware_path": core_firmware_path,
+                });
+                crate::halted_after_flash::stamp(&mut value, &resp.chip);
+                Self::ok_json(value)
+            }
             Err(e) => Self::err_text(format!(
                 "build succeeded but flash failed for '{}': {e:#}",
                 project.name

@@ -966,19 +966,29 @@ async fn flash(
         .flash(&resolved.chip, &path, &resolved.flash_format, resolved.base_address.as_deref(), resolved.probe_serial.as_deref(), erase)
         .await
     {
-        Ok(resp) => finish(
-            json,
-            true,
-            serde_json::json!({
+        Ok(resp) => {
+            let mut value = serde_json::json!({
                 "success": true,
                 "flashed": resp.flashed,
                 "chip": resp.chip,
                 "erased": resp.erased,
                 "firmware_path": path,
                 "target": resolved.descriptor,
-            }),
-            format!("flashed '{project_name}' via chip {} ({}){}", resp.chip, path, erased_note(resp.erased.as_deref())),
-        ),
+            });
+            crate::halted_after_flash::stamp(&mut value, &resp.chip);
+            finish(
+                json,
+                true,
+                value,
+                format!(
+                    "flashed '{project_name}' via chip {} ({}){}{}",
+                    resp.chip,
+                    path,
+                    erased_note(resp.erased.as_deref()),
+                    crate::halted_after_flash::human_sentence(&resp.chip, project_name)
+                ),
+            )
+        }
         Err(e) => error_result(json, format!("flash failed for '{project_name}': {e:#}")),
     }
 }
@@ -1035,22 +1045,29 @@ async fn build_and_flash(
         )
         .await
     {
-        Ok(resp) => finish(
-            json,
-            true,
-            serde_json::json!({
+        Ok(resp) => {
+            let mut value = serde_json::json!({
                 "success": true,
                 "build": build_json,
                 "flashed": resp.flashed,
                 "chip": resp.chip,
                 "erased": resp.erased,
                 "firmware_path": core_firmware_path,
-            }),
-            format!(
-                "build and flash succeeded for '{project_name}' via chip {} ({}){}",
-                resp.chip, core_firmware_path, erased_note(resp.erased.as_deref())
-            ),
-        ),
+            });
+            crate::halted_after_flash::stamp(&mut value, &resp.chip);
+            finish(
+                json,
+                true,
+                value,
+                format!(
+                    "build and flash succeeded for '{project_name}' via chip {} ({}){}{}",
+                    resp.chip,
+                    core_firmware_path,
+                    erased_note(resp.erased.as_deref()),
+                    crate::halted_after_flash::human_sentence(&resp.chip, project_name)
+                ),
+            )
+        }
         Err(e) => error_result(
             json,
             format!("build succeeded but flash failed for '{project_name}': {e:#}"),
