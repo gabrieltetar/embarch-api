@@ -70,7 +70,7 @@ pub async fn apply(core: &CoreClient, args: &LinkArgs) -> Result<serde_json::Val
     if args.interface.is_some() && args.clear_interface {
         return Err("interface and clear_interface contradict each other".to_string());
     }
-    core.set_dev_bench_link(
+    core.set_dev_bench_link_facts(
         args.serial.as_deref(),
         args.interface,
         control.as_ref(),

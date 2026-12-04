@@ -4164,6 +4164,17 @@ impl CoreClient {
         serial: Option<&str>,
         interface: Option<u8>,
         control_port: Option<&UsbPortId>,
+        clear_control_port: bool,
+    ) -> Result<()> {
+        self.set_dev_bench_link_facts(serial, interface, control_port, false, false, clear_control_port)
+            .await
+    }
+
+    pub async fn set_dev_bench_link_facts(
+        &self,
+        serial: Option<&str>,
+        interface: Option<u8>,
+        control_port: Option<&UsbPortId>,
         clear_serial: bool,
         clear_interface: bool,
         clear_control_port: bool,
