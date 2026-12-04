@@ -21,8 +21,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, bail, Context, Result};
 use embarch_core_client::CoreClient;
 use embarch_study_designer::analog::{
-    decode_block, decode_start_header, IndexStep, IndexTracker, StartHeader, BLOCK_MAGIC, START_HEADER_BYTES,
-    START_MAGIC,
+    decode_block, decode_start_header, start_header_len, IndexStep, IndexTracker, StartHeader, BLOCK_MAGIC,
 };
 use embarch_study_designer::{RecordFraming, Study, StreamSource};
 
@@ -44,6 +43,7 @@ pub enum ExportError {
     NoStartHeader,
     /// The start header declares another channel count than the layout.
     HeaderChannels { header: u8, layout: u8 },
+    HeaderFrames { header: u16, layout: u16 },
     /// A resolution the int16 scaling cannot express.
     Resolution { bits: u8 },
     /// No block verified.
@@ -77,6 +77,10 @@ impl std::fmt::Display for ExportError {
             ExportError::HeaderChannels { header, layout } => {
                 write!(f, "the start header declares {header} channels but the study's layout says {layout}")
             }
+            ExportError::HeaderFrames { header, layout } => write!(
+                f,
+                "the start header says the firmware wrote {header} samples per block but the study's layout says {layout}, so the blocks cannot be cut as the study declares"
+            ),
             ExportError::Resolution { bits } => {
                 write!(f, "the start header declares a resolution of {bits} bits; this export scales 1 to {MAX_RESOLUTION_BITS} (codes are int16 counts)")
             }
@@ -192,12 +196,13 @@ fn find_block_magic(bytes: &[u8], from: usize) -> Option<usize> {
 
 /// Cuts a raw block file into gap-free segments with their markers.
 pub fn decode_capture(raw: &[u8], decl: &Declared) -> Result<Decoded, ExportError> {
-    if raw.len() < START_HEADER_BYTES || raw[..START_MAGIC.len()] != START_MAGIC {
-        return Err(ExportError::NoStartHeader);
-    }
-    let header = decode_start_header(&raw[..START_HEADER_BYTES]).map_err(|_| ExportError::NoStartHeader)?;
+    let header_len = start_header_len(raw).filter(|len| raw.len() >= *len).ok_or(ExportError::NoStartHeader)?;
+    let header = decode_start_header(&raw[..header_len]).map_err(|_| ExportError::NoStartHeader)?;
     if header.channel_count != decl.channels {
         return Err(ExportError::HeaderChannels { header: header.channel_count, layout: decl.channels });
+    }
+    if let Some(frames) = header.samples_per_block.filter(|frames| *frames != decl.samples_per_block) {
+        return Err(ExportError::HeaderFrames { header: frames, layout: decl.samples_per_block });
     }
     if header.resolution_bits == 0 || header.resolution_bits > MAX_RESOLUTION_BITS {
         return Err(ExportError::Resolution { bits: header.resolution_bits });
@@ -210,7 +215,7 @@ pub fn decode_capture(raw: &[u8], decl: &Declared) -> Result<Decoded, ExportErro
     let mut tracker = IndexTracker::new();
     let (mut unplaced, mut refused) = (0u32, 0u32);
     let mut marker_number = 0u32;
-    let mut pos = START_HEADER_BYTES;
+    let mut pos = header_len;
     while pos < raw.len() {
         let end = pos + block_bytes;
         let block = if raw[pos..].starts_with(&BLOCK_MAGIC) && end <= raw.len() {

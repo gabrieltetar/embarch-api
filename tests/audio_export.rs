@@ -9,7 +9,7 @@ mod support;
 use embarch_api::audio_export::{self, ExportError};
 use embarch_study_designer::analog::{
     encode_block, encode_start_header, AnalogReference, EventWord, StartHeader, BLOCK_PREFIX_BYTES, CRC_BYTES,
-    START_HEADER_BYTES,
+    MAX_START_HEADER_BYTES,
 };
 use embarch_study_designer::Study;
 
@@ -37,6 +37,10 @@ fn analog_study() -> Study {
 }
 
 fn header_bytes() -> Vec<u8> {
+    header_bytes_with(Some(FRAMES))
+}
+
+fn header_bytes_with(samples_per_block: Option<u16>) -> Vec<u8> {
     let header = StartHeader {
         sample_rate_hz: RATE_HZ,
         resolution_bits: 12,
@@ -48,9 +52,11 @@ fn header_bytes() -> Vec<u8> {
         input_name: heapless::String::try_from("A0").unwrap(),
         board: heapless::String::try_from("dev kit").unwrap(),
         image_version: heapless::String::try_from("v0").unwrap(),
+        samples_per_block,
     };
-    let mut out = vec![0u8; START_HEADER_BYTES];
-    encode_start_header(&mut out, &header).unwrap();
+    let mut out = vec![0u8; MAX_START_HEADER_BYTES];
+    let n = encode_start_header(&mut out, &header).unwrap();
+    out.truncate(n);
     out
 }
 
@@ -178,9 +184,33 @@ fn a_tap_with_no_declared_rate_is_refused_with_a_reason() {
 
 #[test]
 fn a_capture_without_a_start_header_is_refused() {
-    let err = audio_export::export(&analog_study(), "mic", "run-1", &recording()[START_HEADER_BYTES..], &support::unique_dir("nohdr"))
+    let err = audio_export::export(&analog_study(), "mic", "run-1", &recording()[header_bytes().len()..], &support::unique_dir("nohdr"))
         .unwrap_err();
     assert!(matches!(err.downcast_ref::<ExportError>(), Some(ExportError::NoStartHeader)));
+}
+
+fn with_header(header: Vec<u8>) -> Vec<u8> {
+    let mut raw = header;
+    raw.extend_from_slice(&recording()[header_bytes().len()..]);
+    raw
+}
+
+#[test]
+fn an_eah1_capture_exports_the_same_segments() {
+    let decl = audio_export::declared(&analog_study(), "mic").unwrap();
+    let eah1 = header_bytes_with(None);
+    assert_eq!(&eah1[..4], b"EAH1");
+    let old = audio_export::decode_capture(&with_header(eah1), &decl).unwrap();
+    let new = audio_export::decode_capture(&recording(), &decl).unwrap();
+    assert_eq!(new.header.samples_per_block, Some(FRAMES));
+    assert_eq!((old.segments, old.gaps), (new.segments, new.gaps));
+}
+
+#[test]
+fn a_header_that_disagrees_on_samples_per_block_is_refused_naming_both() {
+    let decl = audio_export::declared(&analog_study(), "mic").unwrap();
+    let err = audio_export::decode_capture(&with_header(header_bytes_with(Some(FRAMES * 2))), &decl).unwrap_err();
+    assert!(matches!(err, ExportError::HeaderFrames { header: 8, layout: 4 }), "{err}");
 }
 
 #[test]
