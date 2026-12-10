@@ -104,6 +104,7 @@ pub struct BuildOutcome {
     /// `true` when this log printed no memory table (nothing relinked) and
     /// `verdict.memory` is the previous build's, read from its record.
     pub memory_from_previous_build: bool,
+    pub atlas_load: Option<String>,
 }
 
 impl BuildOutcome {
@@ -635,6 +636,16 @@ async fn run_build_locked(plan: &BuildPlan, sink: Option<LineSink>) -> Result<Bu
         }
     };
 
+    let atlas_load = if record.success {
+        plan.manifest
+            .as_ref()
+            .map(|m| m.dir.clone())
+            .filter(|d| d.is_dir())
+            .and_then(|d| crate::atlas_load::queue(&plan.cwd, &d))
+    } else {
+        None
+    };
+
     Ok(BuildOutcome {
         timed_out,
         exit_code,
@@ -646,6 +657,7 @@ async fn run_build_locked(plan: &BuildPlan, sink: Option<LineSink>) -> Result<Bu
         log_path,
         verdict,
         memory_from_previous_build,
+        atlas_load,
     })
 }
 
@@ -851,6 +863,7 @@ mod failure_reason_tests {
             log_path: None,
             verdict: Verdict::default(),
             memory_from_previous_build: false,
+            atlas_load: None,
         }
     }
 

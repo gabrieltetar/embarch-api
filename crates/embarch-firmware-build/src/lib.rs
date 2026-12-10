@@ -39,6 +39,7 @@
 //! property of the machinery, not of the caller, and it survives the move
 //! because nothing here spawns `git` at all.
 
+pub mod atlas_load;
 pub mod build;
 pub mod config;
 pub mod json_out;

@@ -144,6 +144,9 @@ impl EmbarchApi {
         if let Some(vs) = vs {
             value["vs"] = vs.compare(outcome);
         }
+        if let Some(atlas) = &outcome.atlas_load {
+            value["atlas"] = serde_json::Value::String(atlas.clone());
+        }
         value
     }
 }

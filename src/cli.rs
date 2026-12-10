@@ -574,6 +574,9 @@ fn build_answer(
     if let Some(vs) = vs_json {
         value["vs"] = vs;
     }
+    if let Some(atlas) = &outcome.atlas_load {
+        value["atlas"] = serde_json::Value::String(atlas.clone());
+    }
     (value, human)
 }
 
