@@ -33,6 +33,8 @@ pub mod audio_export;
 /// `core-key`: Core's public key from its challenge, signature checked (decision 129).
 pub mod core_key;
 
+pub mod approval;
+
 pub mod hook;
 
 /// The confined writer for the person's `embarch/` folder (decision 132). In the

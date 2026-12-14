@@ -126,6 +126,7 @@ const EVERY_SUBCOMMAND: &[&[&str]] = &[
     &["patches", "import", "--scratch", "no-such-scratch-dir"],
     &["stack", "fold", "--repo", "no-such-repo-dir"],
     &["hook", "--rules-dir", "no-such-rules-dir", "--check"],
+    &["tools"],
 ];
 
 struct TempDir(PathBuf);

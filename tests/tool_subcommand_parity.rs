@@ -43,6 +43,7 @@ const DOCUMENTED_ASYMMETRIES: &[Asymmetry] = &[
     Asymmetry::CliOnly("stack"),
     Asymmetry::CliOnly("guide"),
     Asymmetry::CliOnly("hook"),
+    Asymmetry::CliOnly("tools"),
     Asymmetry::CliOnly("person"),
     Asymmetry::CliOnly("verify"),
     Asymmetry::CliOnly("core-key"),

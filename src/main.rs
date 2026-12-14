@@ -1258,6 +1258,8 @@ pub enum Commands {
         #[command(subcommand)]
         action: stack::StackAction,
     },
+    #[command(about = "Print each MCP tool's approval class, allow or ask, and its permission rule: the one source for the permission split that `embarch setup` writes. Needs no config and no Core")]
+    Tools,
     #[command(about = embarch_api::hook::ABOUT)]
     Hook {
         #[command(flatten)]
@@ -1269,6 +1271,9 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     if let Some(Commands::Hook { args }) = &cli.command {
         std::process::exit(embarch_api::hook::run(args, cli.json));
+    }
+    if matches!(cli.command, Some(Commands::Tools)) {
+        std::process::exit(embarch_api::approval::run(cli.json));
     }
     // `Builder::thread_stack_size` only sizes threads the *runtime* spawns
     // (worker/blocking-pool threads) — the top-level future driven by
