@@ -1,0 +1,9 @@
+[
+  {"expect": "warn", "command": "usbipd list"},
+  {"expect": "warn", "command": "usbipd.exe list"},
+  {"expect": "warn", "command": "usbipd wsl list"},
+  {"expect": "warn", "command": "/opt/windows-tools/usbipd.exe list"},
+  {"expect": "allow", "command": "lsusb"},
+  {"expect": "allow", "command": "embarch-api status"},
+  {"expect": "allow", "command": "usbipd --help"}
+]

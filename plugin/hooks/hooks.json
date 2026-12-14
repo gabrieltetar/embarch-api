@@ -1,0 +1,28 @@
+{
+  "description": "EmbArch's bench policy: the rule engine is `embarch-api hook`, over this plugin's rules folder and policy text.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "embarch-api hook --rules-dir \"${CLAUDE_PLUGIN_ROOT}/rules\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "embarch-api hook --session-start \"${CLAUDE_PLUGIN_ROOT}/policy.md\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

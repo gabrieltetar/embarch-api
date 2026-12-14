@@ -48,7 +48,7 @@ fn an_unknown_mode_exits_nonzero_and_lists_the_modes() {
 /// Every `embarch-api guide hil ...` the skill names runs and succeeds.
 #[test]
 fn every_pointer_in_the_skill_resolves() {
-    let skill = include_str!("../skills/embarch-hil/SKILL.md");
+    let skill = include_str!("../plugin/skills/embarch-hil/SKILL.md");
     let dir = empty_dir("skill");
     let mut seen = 0;
     for line in skill.lines() {

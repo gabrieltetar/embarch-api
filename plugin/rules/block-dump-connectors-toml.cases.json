@@ -1,0 +1,12 @@
+[
+  {"expect": "block", "command": "cat ~/.config/embarch-desk/connectors.toml"},
+  {"expect": "block", "command": "grep token ~/.config/embarch-desk/connectors.toml"},
+  {"expect": "block", "command": "python3 -c 'print(open(\"connectors.toml\").read())'"},
+  {"expect": "block", "command": "jq . < connectors.toml"},
+  {"expect": "block", "command": "connectors.toml | head"},
+  {"expect": "block", "command": "cp connectors.toml /tmp/"},
+  {"expect": "allow", "command": "ls ~/.config/embarch-desk/"},
+  {"expect": "allow", "command": "embarch-desk status"},
+  {"expect": "allow", "command": "git status"},
+  {"expect": "allow", "tool_name": "Read", "tool_input": {"file_path": "~/.config/embarch-desk/connectors.toml"}}
+]

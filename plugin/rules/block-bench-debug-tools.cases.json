@@ -1,0 +1,17 @@
+[
+  {"expect": "block", "command": "openocd -f board/st_nucleo_g4.cfg"},
+  {"expect": "block", "command": "pyocd flash -t nrf52840 app.hex"},
+  {"expect": "block", "command": "JLinkGDBServerCLExe -device NRF54L15_M33 -if SWD"},
+  {"expect": "block", "command": "JLinkRTTClient"},
+  {"expect": "block", "command": "JLinkSWOViewerCL -device X"},
+  {"expect": "block", "command": "west debug"},
+  {"expect": "block", "command": "west debugserver -d build"},
+  {"expect": "block", "command": "west attach"},
+  {"expect": "block", "command": "west rtt"},
+  {"expect": "block", "command": "nohup openocd -f x.cfg &"},
+  {"expect": "block", "command": "/usr/local/bin/pyocd list"},
+  {"expect": "allow", "command": "west build -b native_sim app"},
+  {"expect": "allow", "command": "west twister -T tests"},
+  {"expect": "allow", "command": "grep -n openocd README.md"},
+  {"expect": "allow", "command": "cat docs/debugging.md"}
+]

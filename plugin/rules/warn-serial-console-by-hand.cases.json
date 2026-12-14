@@ -1,0 +1,12 @@
+[
+  {"expect": "warn", "command": "minicom -D /dev/ttyACM0 -b 115200"},
+  {"expect": "warn", "command": "picocom -b 115200 /dev/ttyUSB0"},
+  {"expect": "warn", "command": "screen /dev/ttyACM0 115200"},
+  {"expect": "warn", "command": "python3 -m serial.tools.miniterm /dev/ttyACM0 115200"},
+  {"expect": "warn", "command": "pyserial-miniterm /dev/ttyACM1"},
+  {"expect": "warn", "command": "cu -l /dev/ttyUSB0 -s 115200"},
+  {"expect": "warn", "command": "ls /dev && minicom -D /dev/ttyACM0"},
+  {"expect": "allow", "command": "screen -ls"},
+  {"expect": "allow", "command": "ls /dev/ttyACM*"},
+  {"expect": "allow", "command": "grep -rn minicom docs/"}
+]

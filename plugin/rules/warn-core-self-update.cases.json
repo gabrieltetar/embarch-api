@@ -1,0 +1,9 @@
+[
+  {"expect": "warn", "command": "embarch-core update"},
+  {"expect": "warn", "command": "./target/release/embarch-core update ./target/release/embarch-core"},
+  {"expect": "warn", "command": "\"C:\\Program Files\\EmbArch\\embarch-core.exe\" update new\\embarch-core.exe"},
+  {"expect": "warn", "command": "embarch-core.exe update new.exe"},
+  {"expect": "allow", "command": "embarch-core --version"},
+  {"expect": "allow", "command": "embarch-core status"},
+  {"expect": "allow", "command": "git pull && cargo build -p embarch-core"}
+]

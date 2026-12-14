@@ -1,0 +1,8 @@
+{
+  "name": "embarch-api",
+  "version": "0.1.0",
+  "description": "EmbArch's bench policy for Claude Code: hook rules that keep hand-run flash, probe and console tools off the probe EmbArch's Core owns, the standing policy text at every session start, the embarch-hil and build-flash-verify skills, and the repo-setup commands. Needs embarch-api on PATH; the embarch-api MCP server is registered by `embarch setup` and `embarch init`.",
+  "author": { "name": "Gabriel Tetar" },
+  "homepage": "https://github.com/gabrieltetar/embarch-api",
+  "license": "MIT"
+}

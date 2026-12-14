@@ -1,0 +1,7 @@
+[
+  {"expect": "warn", "command": "embarch-api study-status --study-id 42"},
+  {"expect": "warn", "command": "embarch-api --config embarch/embarch.toml study-status --study-id 42 --follow"},
+  {"expect": "allow", "command": "embarch-api study-status 42 --follow"},
+  {"expect": "allow", "command": "embarch-api study-status 42; echo --study-id"},
+  {"expect": "allow", "command": "embarch-api run-study --study-file s.json"}
+]
