@@ -1,0 +1,6 @@
+[
+  {"expect": "warn", "command": "git add -A"},
+  {"expect": "warn", "command": "git add -A", "cwd": "/work/firmware-repo/src"},
+  {"expect": "allow", "command": "git add -A", "cwd": "/work/other-repo"},
+  {"expect": "allow", "command": "git add src/main.c"}
+]

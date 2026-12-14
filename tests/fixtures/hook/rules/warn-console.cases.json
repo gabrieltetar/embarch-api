@@ -1,0 +1,7 @@
+[
+  {"expect": "warn", "command": "minicom -D /dev/ttyACM0"},
+  {"expect": "warn", "command": "MINICOM -D /dev/ttyACM0"},
+  {"expect": "warn", "command": "ls && picocom -b 115200 /dev/ttyUSB0"},
+  {"expect": "allow", "command": "echo minicom"},
+  {"expect": "allow", "tool_name": "Read", "tool_input": {"file_path": "minicom.txt"}}
+]

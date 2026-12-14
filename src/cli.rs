@@ -490,6 +490,7 @@ async fn run_command(command: Commands, json: bool, config: Arc<Config>, core: C
         Commands::Patches { action } => crate::patches::run(action, json),
         Commands::Stack { action } => crate::stack::run(action, json),
         Commands::Guide { action } => crate::guide::run(action, json),
+        Commands::Hook { args } => embarch_api::hook::run(&args, json),
         Commands::Person { action } => crate::person_cli::run(action, json, &config.core).await,
         Commands::Verify { zip, public_key, attested_fingerprint } => verify(&zip, &public_key, attested_fingerprint.as_deref(), json),
     }
@@ -3153,7 +3154,7 @@ mod tests {
             .filter(|l| l.trim_start().starts_with(&format!("Command{}::", "s")))
             .count();
         assert_eq!(
-            arms, 74,
+            arms, 75,
             "the subcommand surface changed. Add the new subcommand to \
              `tests/json_surface.rs`'s `EVERY_SUBCOMMAND` (so its `--json` output \
              is checked for `schema_version`) and update this count."

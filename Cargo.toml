@@ -54,6 +54,7 @@ embarch-firmware-build = { path = "crates/embarch-firmware-build" }
 embarch-study-designer = { path = "../embarch-study-designer", features = ["alloc", "reducers", "hil-test"] }
 # Ed25519 for `verify` check 0 only: `verify_strict` over a DSSE PAE.
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+fancy-regex = "0.16"
 # Fresh nonce for `core-key` (decision 126); already in the tree.
 getrandom = "0.4"
 heapless = { version = "0.8", features = ["serde"] }

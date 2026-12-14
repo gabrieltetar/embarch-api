@@ -1,0 +1,7 @@
+[
+  {"expect": "warn", "tool_name": "mcp__tracker__save_issue", "tool_input": {"team": "ABC", "title": "x"}},
+  {"expect": "warn", "tool_name": "mcp__tracker__save_issue", "tool_input": {"team": "abc", "title": "x"}},
+  {"expect": "allow", "tool_name": "mcp__tracker__save_issue", "tool_input": {"team": "XYZ", "title": "x"}},
+  {"expect": "allow", "tool_name": "mcp__tracker__get_issue", "tool_input": {"team": "ABC"}},
+  {"expect": "allow", "command": "echo team ABC"}
+]

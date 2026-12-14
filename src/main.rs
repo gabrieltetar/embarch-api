@@ -1258,9 +1258,18 @@ pub enum Commands {
         #[command(subcommand)]
         action: stack::StackAction,
     },
+    #[command(about = embarch_api::hook::ABOUT)]
+    Hook {
+        #[command(flatten)]
+        args: embarch_api::hook::HookArgs,
+    },
 }
 
 fn main() -> Result<()> {
+    let cli = Cli::parse();
+    if let Some(Commands::Hook { args }) = &cli.command {
+        std::process::exit(embarch_api::hook::run(args, cli.json));
+    }
     // `Builder::thread_stack_size` only sizes threads the *runtime* spawns
     // (worker/blocking-pool threads) — the top-level future driven by
     // `block_on` still runs on whatever thread calls it, which for a plain
@@ -1297,20 +1306,19 @@ fn main() -> Result<()> {
                 .thread_stack_size(512 * 1024 * 1024)
                 .build()
                 .context("failed to build the tokio runtime")?
-                .block_on(async_main())
+                .block_on(async_main(cli))
         })
         .context("failed to spawn main worker thread")?
         .join()
         .map_err(|_| anyhow::anyhow!("main worker thread panicked"))?
 }
 
-async fn async_main() -> Result<()> {
+async fn async_main(cli: Cli) -> Result<()> {
     // Parsed before logging is installed, not after: `logging::init` needs
     // to know which mode this process is, and the presence of a subcommand
     // is the only thing that says so (§3 decision 43 — one file, both
     // modes, every line tagged with which). Nothing logs before this point,
     // and clap reports its own errors without tracing.
-    let cli = Cli::parse();
     logging::init(if cli.command.is_some() {
         logging::Mode::Cli
     } else {
