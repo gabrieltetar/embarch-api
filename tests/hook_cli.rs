@@ -280,8 +280,4 @@ fn with_no_config_flag_and_no_embarch_toml_above_the_folder_it_names_what_is_mis
     assert_eq!(out.status.code(), Some(1));
     let report = parsed(&String::from_utf8_lossy(&out.stdout));
     assert!(report.to_string().contains("embarch/embarch.toml"), "{report}");
-
-    let mcp = embarch_api(&bare, &scratch.0.join("data")).stdin(Stdio::null()).output().unwrap();
-    assert!(!mcp.status.success());
-    assert!(String::from_utf8_lossy(&mcp.stderr).contains("embarch/embarch.toml"));
 }

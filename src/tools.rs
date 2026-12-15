@@ -27,6 +27,16 @@ pub struct EmbarchApi {
     config_path: Option<std::path::PathBuf>,
     core: CoreClient,
     build_locks: Arc<BuildLocks>,
+    no_repo: Option<std::path::PathBuf>,
+}
+
+pub fn no_repo_text(folder: &std::path::Path) -> String {
+    format!(
+        "{} is not an EmbArch repo: there is no embarch/embarch.toml in it or in any folder above it, so embarch-api \
+         started with no project and runs no tool here. Run `embarch init` in the firmware repo, or open the session \
+         in a repo that has embarch/embarch.toml, then start a new session there.",
+        folder.display()
+    )
 }
 
 impl EmbarchApi {
@@ -37,7 +47,13 @@ impl EmbarchApi {
             config_path: None,
             core,
             build_locks: Arc::new(BuildLocks::new()),
+            no_repo: None,
         }
+    }
+
+    pub fn without_repo(mut self, folder: std::path::PathBuf) -> Self {
+        self.no_repo = Some(folder);
+        self
     }
 
     pub fn with_config_path(mut self, path: std::path::PathBuf) -> Self {
@@ -3099,6 +3115,9 @@ impl ServerHandler for EmbarchApi {
         request: rmcp::model::CallToolRequestParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<CallToolResult, McpError> {
+        if let Some(folder) = &self.no_repo {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(no_repo_text(folder))]));
+        }
         let tool = request.name.to_string();
         let sent = request.arguments.clone().map(serde_json::Value::Object).unwrap_or(serde_json::Value::Null);
         let project = sent.get("project").and_then(|p| p.as_str()).map(str::to_string);
@@ -3128,12 +3147,16 @@ impl ServerHandler for EmbarchApi {
     }
 
     fn get_info(&self) -> ServerInfo {
-        ServerInfo::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
-            "embarch-api: build and flash embedded firmware onto hardware owned by embarch-core. \
-             Call list_projects first to see available projects. Use build_and_flash for the common \
-             'get this working on hardware' case; use build/flash separately when iterating on \
-             compiler errors or re-flashing without rebuilding.",
-        )
+        let info = ServerInfo::new(ServerCapabilities::builder().enable_tools().build());
+        match &self.no_repo {
+            Some(folder) => info.with_instructions(no_repo_text(folder)),
+            None => info.with_instructions(
+                "embarch-api: build and flash embedded firmware onto hardware owned by embarch-core. \
+                 Call list_projects first to see available projects. Use build_and_flash for the common \
+                 'get this working on hardware' case; use build/flash separately when iterating on \
+                 compiler errors or re-flashing without rebuilding.",
+            ),
+        }
     }
 }
 

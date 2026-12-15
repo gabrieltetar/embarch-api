@@ -1362,6 +1362,12 @@ async fn async_main(cli: Cli) -> Result<()> {
     // `cli::startup_failure`. MCP mode still returns the error: there is no
     // JSON surface to put it on, and a protocol-level failure to start is
     // what `interfaces/tools.md` already says an unloadable config is.
+    if cli.command.is_none() && !config_named(cli.config.as_deref()) {
+        let cwd = std::env::current_dir().context("cannot read the working directory")?;
+        if embarch_core_client::config_discovery::find_config_path(None, &cwd).is_err() {
+            return serve_without_repo(cwd).await;
+        }
+    }
     let startup = (|| -> Result<(PathBuf, Config, CoreClient)> {
         let config_path = embarch_core_client::config_discovery::find_config_path(
             cli.config.as_deref(),
@@ -1433,6 +1439,23 @@ async fn async_main(cli: Cli) -> Result<()> {
         .context("failed to start MCP stdio server")?;
     running.waiting().await.context("MCP server exited with an error")?;
 
+    Ok(())
+}
+
+fn config_named(flag: Option<&std::path::Path>) -> bool {
+    flag.is_some()
+        || std::env::var_os(embarch_core_client::config_discovery::CONFIG_ENV_VAR).is_some_and(|v| !v.is_empty())
+}
+
+const NO_REPO_CONFIG: &str = "[core]\nbase_url = \"http://127.0.0.1:1\"\ntoken = \"no-repo\"\n";
+
+async fn serve_without_repo(folder: PathBuf) -> Result<()> {
+    tracing::info!("embarch-api starting with no project: no embarch/embarch.toml at or above {}", folder.display());
+    let config: Config = toml::from_str(NO_REPO_CONFIG).context("the no-project config does not parse")?;
+    let core = agent_core_client(&config.core).context("failed to build the no-project client")?;
+    let server = EmbarchApi::new(Arc::new(config), core).without_repo(folder);
+    let running = server.serve(rmcp::transport::stdio()).await.context("failed to start MCP stdio server")?;
+    running.waiting().await.context("MCP server exited with an error")?;
     Ok(())
 }
 
