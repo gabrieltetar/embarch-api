@@ -406,8 +406,6 @@ pub enum Commands {
         slope: Option<String>,
         #[arg(long, allow_negative_numbers = true, help = "Edge or pulse trigger level in volts")]
         level: Option<f64>,
-        #[arg(long, help = "Slope or pulse trigger: positive or negative")]
-        polarity: Option<String>,
         #[arg(long, help = "Slope or pulse trigger: greater (than --lower), less (than --upper) or within")]
         when: Option<String>,
         #[arg(long, help = "Lower time bound in seconds (slope transition time, pulse width)")]

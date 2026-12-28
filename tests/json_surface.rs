@@ -103,7 +103,7 @@ const EVERY_SUBCOMMAND: &[&[&str]] = &[
     &["scope-arm", "some-scope", "--chan", "1:0.5:0", "--timebase", "0.001", "--trig-chan", "1", "--slope", "positive", "--level", "1.5"],
     &[
         "scope-arm", "some-scope", "--chan", "3:2:-6,attenuation=10,coupling=dc,bw_limit=20M", "--timebase", "0.05", "--type", "slope", "--trig-chan", "3",
-        "--polarity", "positive", "--when", "greater", "--lower", "0.01", "--level-a", "4.5", "--level-b", "0.5", "--holdoff", "0.5", "--noise-reject", "true",
+        "--when", "greater", "--lower", "0.01", "--level-a", "4.5", "--level-b", "0.5", "--holdoff", "0.5", "--noise-reject", "true",
     ],
     &["scope-run", "some-scope", "--sweep", "auto", "--chan", "1,attenuation=10"],
     &["scope-stop", "some-scope"],

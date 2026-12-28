@@ -69,7 +69,6 @@ pub struct TriggerArgs {
     pub channel: u8,
     pub slope: Option<String>,
     pub level_v: Option<f64>,
-    pub polarity: Option<String>,
     pub when: Option<String>,
     pub lower_s: Option<f64>,
     pub upper_s: Option<f64>,
@@ -161,7 +160,7 @@ pub fn trigger_body(t: &TriggerArgs) -> Result<Value, String> {
     if let Some(slope) = &t.slope {
         map.insert("slope".into(), slope_named(slope)?.into());
     }
-    for (key, value) in [("polarity", &t.polarity), ("when", &t.when), ("coupling", &t.coupling)] {
+    for (key, value) in [("when", &t.when), ("coupling", &t.coupling)] {
         if let Some(v) = value {
             map.insert(key.into(), v.to_ascii_lowercase().replace('-', "_").into());
         }
@@ -439,7 +438,7 @@ pub struct ScopeArmParams {
     #[schemars(description = "Horizontal position (trigger offset) in seconds; default 0.")]
     #[serde(default)]
     pub position_s: f64,
-    #[schemars(description = "\"edge\" (default), \"slope\" or \"pulse\". edge takes slope and level_v (and trigger_coupling); slope takes polarity, when, lower_s/upper_s, level_a_v and level_b_v; pulse takes polarity, when, lower_s/upper_s and level_v. A field another type takes is refused.")]
+    #[schemars(description = "\"edge\" (default), \"slope\" or \"pulse\". edge takes slope and level_v (and trigger_coupling); slope takes when, lower_s/upper_s, level_a_v and level_b_v; pulse takes when, lower_s/upper_s and level_v. A field another type takes is refused. A slope or pulse trigger's polarity has no SCPI command on this scope: it is the front panel's setting (embarch-core decision 176).")]
     pub trigger_type: Option<String>,
     #[schemars(description = "Trigger source channel, 1 to 4.")]
     pub trigger_channel: u8,
@@ -447,8 +446,6 @@ pub struct ScopeArmParams {
     pub slope: Option<String>,
     #[schemars(description = "Edge or pulse trigger level in volts. When channels sets the source's scale_v, it must lie within 5 divisions of the screen centre: -5 x scale_v - offset_v to 5 x scale_v - offset_v.")]
     pub level_v: Option<f64>,
-    #[schemars(description = "Slope or pulse trigger: \"positive\" (a rising transition, a high pulse) or \"negative\".")]
-    pub polarity: Option<String>,
     #[schemars(description = "Slope or pulse trigger condition on the transition time (slope: the time to cross from level_b_v to level_a_v) or the pulse width: \"greater\" (above lower_s), \"less\" (below upper_s) or \"within\" (between lower_s and upper_s). A slope trigger with greater catches a slow ramp and ignores fast spikes.")]
     pub when: Option<String>,
     #[schemars(description = "Lower time bound in seconds, for when greater or within: 800 ps to 10 s, below upper_s.")]
@@ -538,7 +535,6 @@ impl ScopeArmParams {
                 channel: self.trigger_channel,
                 slope: self.slope.clone(),
                 level_v: self.level_v,
-                polarity: self.polarity.clone(),
                 when: self.when.clone(),
                 lower_s: self.lower_s,
                 upper_s: self.upper_s,
@@ -630,7 +626,6 @@ mod tests {
             trigger: TriggerArgs {
                 kind: Some("Slope".into()),
                 channel: 3,
-                polarity: Some("Positive".into()),
                 when: Some("GREATER".into()),
                 lower_s: Some(0.01),
                 level_a_v: Some(4.5),
@@ -647,7 +642,7 @@ mod tests {
                 "channels": [{"channel": 3, "scale_v": 2.0, "attenuation": 10.0, "coupling": "dc", "bw_limit": "20M"}],
                 "timebase_s": 0.05, "position_s": 0.2,
                 "trigger": {
-                    "type": "slope", "channel": 3, "polarity": "positive", "when": "greater",
+                    "type": "slope", "channel": 3, "when": "greater",
                     "lower_s": 0.01, "level_a_v": 4.5, "level_b_v": 0.5, "holdoff_s": 0.5, "noise_reject": true
                 },
                 "timeout_ms": 10000
