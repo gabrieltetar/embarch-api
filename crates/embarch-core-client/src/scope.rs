@@ -15,7 +15,7 @@ pub enum ScopeAnswer {
 
 fn scope_route_missing(status: reqwest::StatusCode, body: &str) -> Option<anyhow::Error> {
     (status == reqwest::StatusCode::NOT_FOUND && body.trim().is_empty()).then(|| {
-        anyhow!("embarch-core returned 404 with no body: this Core predates the scope routes (embarch-core decision 172); deploy a newer one")
+        anyhow!("embarch-core returned 404 with no body: this Core predates the scope routes (embarch-core decision 175); deploy a newer one")
     })
 }
 

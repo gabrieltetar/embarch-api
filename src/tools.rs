@@ -3137,7 +3137,7 @@ impl EmbarchApi {
         }
     }
 
-    #[tool(description = "Ask a declared usbtmc bench oscilloscope who it is, via embarch-core's POST /instruments/{name}/scope/identify (embarch-core decision 172): its *IDN? reply and its trigger status (STOP, WAIT, RUN, TD, AUTO). Reads only. Lease-gated: with a bench lease live only its holder's calls are admitted, and every call is refused while a study runs; each call is one entry in Core's call log. Core opens the scope through its machine's VISA library for the call and closes it after: 409 when it is not enumerated or is busy with another scope call, 503 when another program holds it for 10 s, 502 when the scope did not answer.")]
+    #[tool(description = "Ask a declared usbtmc bench oscilloscope who it is, via embarch-core's POST /instruments/{name}/scope/identify (embarch-core decision 175): its *IDN? reply and its trigger status (STOP, WAIT, RUN, TD, AUTO). Reads only. Lease-gated: with a bench lease live only its holder's calls are admitted, and every call is refused while a study runs; each call is one entry in Core's call log. Core opens the scope through its machine's VISA library for the call and closes it after: 409 when it is not enumerated or is busy with another scope call, 503 when another program holds it for 10 s, 502 when the scope did not answer.")]
     async fn scope_identify(&self, Parameters(p): Parameters<crate::scope::ScopeIdentifyParams>) -> Result<CallToolResult, McpError> {
         Self::scope_result(crate::scope::identify(&self.core, &p.instrument).await)
     }

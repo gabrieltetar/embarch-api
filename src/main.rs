@@ -304,7 +304,7 @@ pub enum Commands {
     /// Retract the DUT's declared bootload ports. Reports removed=false, not
     /// an error, when none were declared.
     ClearBootloadPorts,
-    #[command(about = "Declare a bench instrument, or replace the one of the same name: a serial SCPI instrument (an electronic load, a supply; --preset et54 fills an ET54-series load's line facts), or with --protocol usbtmc a USB-TMC one such as a bench oscilloscope")]
+    #[command(about = "Declare a bench instrument, or replace the one of the same name: a serial SCPI instrument (an electronic load, a supply; --preset et54 fills an ET54-series load's line facts), with --protocol usbpd-analyzer a USB PD analyzer, or with --protocol usbtmc a USB-TMC one such as a bench oscilloscope")]
     DeclareInstrument {
         /// What study steps and instrument steps call it.
         name: String,
