@@ -1,4 +1,3 @@
-use clap::Subcommand;
 use embarch_api::json_out;
 use embarch_core_client::{AnalyzerRead, AnalyzerStart, CoreClient};
 use serde_json::Value;
@@ -34,52 +33,42 @@ impl ReadArgs {
     }
 }
 
-#[derive(Subcommand, Debug)]
-pub enum AnalyzerAction {
-    #[command(about = "The analyzer's firmware version, via POST /instruments/{name}/version.")]
-    Version {
-        name: String,
-        #[arg(long, default_value_t = 0, help = "Retry the open this long while another program holds the analyzer.")]
-        open_wait_ms: u64,
-    },
-    #[command(about = "One VBUS, IBUS, CC1 and CC2 reading, scaled, via POST /instruments/{name}/reading.")]
-    Read {
-        name: String,
-        #[arg(long, default_value_t = 0, help = "Retry the open this long while another program holds the analyzer.")]
-        open_wait_ms: u64,
-    },
-    #[command(about = "Start a background capture of PD messages, events and scope samples, via POST /instruments/{name}/capture.")]
-    CaptureStart {
-        name: String,
-        #[arg(long, help = "Monitor CC2 for attach, detach and Rp changes instead of CC1.")]
-        cc2: bool,
-        #[arg(long, help = "Leave out the 1 kHz VBUS, IBUS, CC1 and CC2 samples.")]
-        no_scope: bool,
-        #[arg(long, help = "Leave out the attach, detach and Rp events.")]
-        no_rp_monitor: bool,
-        #[arg(long, help = "The Rp monitor's debounce in the firmware's own units; Core's default is 600.")]
-        debounce_units: Option<u16>,
-        #[arg(long, help = "Add each scope sample's raw ADC counts to its row.")]
-        raw: bool,
-        #[arg(long, help = "End the capture after this many seconds; Core's default and cap apply.")]
-        max_s: Option<u64>,
-        #[arg(long, help = "End the capture at this many rows; Core's default and cap apply.")]
-        max_rows: Option<u64>,
-        #[arg(long, default_value_t = 0, help = "Retry the open this long while another program holds the analyzer.")]
-        open_wait_ms: u64,
-    },
-    #[command(about = "Read a capture's rows from an offset, via GET /instruments/{name}/capture.")]
-    CaptureRead {
-        name: String,
-        #[command(flatten)]
-        read: ReadArgs,
-    },
-    #[command(about = "Stop a capture, send the analyzer its stop command and return the rows from an offset, via DELETE /instruments/{name}/capture.")]
-    CaptureStop {
-        name: String,
-        #[command(flatten)]
-        read: ReadArgs,
-    },
+#[derive(clap::Args, Debug, Clone)]
+pub struct NameArgs {
+    #[arg(help = "A declared instrument with protocol usbpd-analyzer.")]
+    pub name: String,
+    #[arg(long, default_value_t = 0, help = "Retry the open this long while another program holds the analyzer.")]
+    pub open_wait_ms: u64,
+}
+
+#[derive(clap::Args, Debug, Clone)]
+pub struct StartArgs {
+    #[arg(help = "A declared instrument with protocol usbpd-analyzer.")]
+    pub name: String,
+    #[arg(long, help = "Monitor CC2 for attach, detach and Rp changes instead of CC1.")]
+    pub cc2: bool,
+    #[arg(long, help = "Leave out the 1 kHz VBUS, IBUS, CC1 and CC2 samples.")]
+    pub no_scope: bool,
+    #[arg(long, help = "Leave out the attach, detach and Rp events.")]
+    pub no_rp_monitor: bool,
+    #[arg(long, help = "The Rp monitor's debounce in the firmware's own units; Core's default is 600.")]
+    pub debounce_units: Option<u16>,
+    #[arg(long, help = "Add each scope sample's raw ADC counts to its row.")]
+    pub raw: bool,
+    #[arg(long, help = "End the capture after this many seconds; Core's default and cap apply.")]
+    pub max_s: Option<u64>,
+    #[arg(long, help = "End the capture at this many rows; Core's default and cap apply.")]
+    pub max_rows: Option<u64>,
+    #[arg(long, default_value_t = 0, help = "Retry the open this long while another program holds the analyzer.")]
+    pub open_wait_ms: u64,
+}
+
+#[derive(clap::Args, Debug, Clone)]
+pub struct CaptureArgs {
+    #[arg(help = "A declared instrument with protocol usbpd-analyzer.")]
+    pub name: String,
+    #[command(flatten)]
+    pub read: ReadArgs,
 }
 
 pub fn scope_csv(rows: &[Value]) -> String {
@@ -138,35 +127,52 @@ fn capture_answer(r: anyhow::Result<Value>, what: &str, csv: bool, json: bool) -
     }
 }
 
-pub async fn run(core: &CoreClient, action: AnalyzerAction, json: bool) -> i32 {
-    match action {
-        AnalyzerAction::Version { name, open_wait_ms } => match core.analyzer_version(&name, open_wait_ms).await {
-            Ok(v) => {
-                let human = format!("{name}: firmware {}{}", v["version"].as_str().unwrap_or("?"), if v["via_capture"] == true { " (read at the running capture's start)" } else { "" });
-                crate::cli::finish(json, true, serde_json::json!({ "success": true, "version": v }), human)
-            }
-            Err(e) => crate::cli::error_result(json, format!("analyzer version failed: {e:#}")),
-        },
-        AnalyzerAction::Read { name, open_wait_ms } => match core.analyzer_reading(&name, open_wait_ms).await {
-            Ok(v) => {
-                let human = reading_text(&v);
-                crate::cli::finish(json, true, serde_json::json!({ "success": true, "reading": v }), human)
-            }
-            Err(e) => crate::cli::error_result(json, format!("analyzer read failed: {e:#}")),
-        },
-        AnalyzerAction::CaptureStart { name, cc2, no_scope, no_rp_monitor, debounce_units, raw, max_s, max_rows, open_wait_ms } => {
-            let start = AnalyzerStart { cc2, scope: !no_scope, rp_monitor: !no_rp_monitor, debounce_units, raw, max_s, max_rows, open_wait_ms };
-            match core.analyzer_capture_start(&name, &start).await {
-                Ok(v) => {
-                    let human = summary(&v);
-                    crate::cli::finish(json, true, serde_json::json!({ "success": true, "capture": v }), human)
-                }
-                Err(e) => crate::cli::error_result(json, format!("analyzer capture-start failed: {e:#}")),
-            }
+pub async fn version(core: &CoreClient, a: NameArgs, json: bool) -> i32 {
+    match core.analyzer_version(&a.name, a.open_wait_ms).await {
+        Ok(v) => {
+            let human = format!("{}: firmware {}{}", a.name, v["version"].as_str().unwrap_or("?"), if v["via_capture"] == true { " (read at the running capture's start)" } else { "" });
+            crate::cli::finish(json, true, serde_json::json!({ "success": true, "version": v }), human)
         }
-        AnalyzerAction::CaptureRead { name, read } => capture_answer(core.analyzer_capture_read(&name, &read.to_read()).await, "analyzer capture-read", read.csv, json),
-        AnalyzerAction::CaptureStop { name, read } => capture_answer(core.analyzer_capture_stop(&name, &read.to_read()).await, "analyzer capture-stop", read.csv, json),
+        Err(e) => crate::cli::error_result(json, format!("analyzer-version failed: {e:#}")),
     }
+}
+
+pub async fn read(core: &CoreClient, a: NameArgs, json: bool) -> i32 {
+    match core.analyzer_reading(&a.name, a.open_wait_ms).await {
+        Ok(v) => {
+            let human = reading_text(&v);
+            crate::cli::finish(json, true, serde_json::json!({ "success": true, "reading": v }), human)
+        }
+        Err(e) => crate::cli::error_result(json, format!("analyzer-read failed: {e:#}")),
+    }
+}
+
+pub async fn capture_start(core: &CoreClient, a: StartArgs, json: bool) -> i32 {
+    let start = AnalyzerStart {
+        cc2: a.cc2,
+        scope: !a.no_scope,
+        rp_monitor: !a.no_rp_monitor,
+        debounce_units: a.debounce_units,
+        raw: a.raw,
+        max_s: a.max_s,
+        max_rows: a.max_rows,
+        open_wait_ms: a.open_wait_ms,
+    };
+    match core.analyzer_capture_start(&a.name, &start).await {
+        Ok(v) => {
+            let human = summary(&v);
+            crate::cli::finish(json, true, serde_json::json!({ "success": true, "capture": v }), human)
+        }
+        Err(e) => crate::cli::error_result(json, format!("analyzer-capture-start failed: {e:#}")),
+    }
+}
+
+pub async fn capture_read(core: &CoreClient, a: CaptureArgs, json: bool) -> i32 {
+    capture_answer(core.analyzer_capture_read(&a.name, &a.read.to_read()).await, "analyzer-capture-read", a.read.csv, json)
+}
+
+pub async fn capture_stop(core: &CoreClient, a: CaptureArgs, json: bool) -> i32 {
+    capture_answer(core.analyzer_capture_stop(&a.name, &a.read.to_read()).await, "analyzer-capture-stop", a.read.csv, json)
 }
 
 #[cfg(test)]

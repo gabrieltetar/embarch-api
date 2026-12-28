@@ -350,11 +350,16 @@ pub enum Commands {
     },
     /// List the declared bench instruments.
     ListInstruments,
-    #[command(about = "Read a declared USB PD analyzer: version, one reading, and a background capture of its PD messages, events and scope samples.")]
-    Analyzer {
-        #[command(subcommand)]
-        action: analyzer::AnalyzerAction,
-    },
+    #[command(about = "A declared USB PD analyzer's firmware version, via Core's POST /instruments/{name}/version.")]
+    AnalyzerVersion(analyzer::NameArgs),
+    #[command(about = "One VBUS, IBUS, CC1 and CC2 reading from a USB PD analyzer, scaled, via POST /instruments/{name}/reading.")]
+    AnalyzerRead(analyzer::NameArgs),
+    #[command(about = "Start a background capture of a USB PD analyzer's PD messages, events and scope samples, via POST /instruments/{name}/capture.")]
+    AnalyzerCaptureStart(analyzer::StartArgs),
+    #[command(about = "Read a USB PD analyzer capture's rows from an offset, via GET /instruments/{name}/capture.")]
+    AnalyzerCaptureRead(analyzer::CaptureArgs),
+    #[command(about = "Stop a USB PD analyzer capture and return its rows from an offset, via DELETE /instruments/{name}/capture.")]
+    AnalyzerCaptureStop(analyzer::CaptureArgs),
     /// Retract a declared instrument. Reports removed=false, not an error,
     /// when nothing was declared under the name.
     RemoveInstrument { name: String },

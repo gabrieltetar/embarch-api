@@ -325,7 +325,11 @@ async fn run_command(command: Commands, json: bool, config: Arc<Config>, core: C
             declare_instrument(&core, &args, json).await
         }
         Commands::ListInstruments => list_instruments(&core, json).await,
-        Commands::Analyzer { action } => crate::analyzer::run(&core, action, json).await,
+        Commands::AnalyzerVersion(a) => crate::analyzer::version(&core, a, json).await,
+        Commands::AnalyzerRead(a) => crate::analyzer::read(&core, a, json).await,
+        Commands::AnalyzerCaptureStart(a) => crate::analyzer::capture_start(&core, a, json).await,
+        Commands::AnalyzerCaptureRead(a) => crate::analyzer::capture_read(&core, a, json).await,
+        Commands::AnalyzerCaptureStop(a) => crate::analyzer::capture_stop(&core, a, json).await,
         Commands::RemoveInstrument { name } => remove_instrument(&core, &name, json).await,
         Commands::RunHostStudy { study_file } => run_host_study(&core, &study_file, json).await,
         Commands::Publish { run_id, notes, report, prose, prose_author, prose_reviewed_by } => {
@@ -3156,7 +3160,7 @@ mod tests {
             .filter(|l| l.trim_start().starts_with(&format!("Command{}::", "s")))
             .count();
         assert_eq!(
-            arms, 75,
+            arms, 79,
             "the subcommand surface changed. Add the new subcommand to \
              `tests/json_surface.rs`'s `EVERY_SUBCOMMAND` (so its `--json` output \
              is checked for `schema_version`) and update this count."

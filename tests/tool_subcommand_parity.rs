@@ -19,6 +19,7 @@
 use std::collections::HashSet;
 
 const TOOLS_SRC: &str = include_str!("../src/tools.rs");
+const TOOL_MODULE_SRCS: &[&str] = &[include_str!("../src/tools/analyzer.rs")];
 const MAIN_SRC: &str = include_str!("../src/main.rs");
 
 /// The suite's two documented CLI↔MCP naming asymmetries (`spec.md` §1:
@@ -143,7 +144,11 @@ fn pascal_to_kebab(name: &str) -> String {
 
 #[test]
 fn every_tool_has_a_matching_subcommand_and_vice_versa() {
-    let tools = tool_fn_names(TOOLS_SRC);
+    let tools: Vec<String> = std::iter::once(TOOLS_SRC).chain(TOOL_MODULE_SRCS.iter().copied()).flat_map(tool_fn_names).collect();
+    assert!(
+        tools.iter().any(|t| t == "analyzer_capture_start"),
+        "the tools in `src/tools/analyzer.rs` were not read: {tools:?}"
+    );
     assert!(tools.len() > 20, "tool extraction found suspiciously few tools: {tools:?}");
 
     let variants = command_variant_names(MAIN_SRC);
