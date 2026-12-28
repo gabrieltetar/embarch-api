@@ -379,7 +379,7 @@ pub enum Commands {
     /// Retract a declared instrument. Reports removed=false, not an error,
     /// when nothing was declared under the name.
     RemoveInstrument { name: String },
-    #[command(about = "Ask a declared usbtmc oscilloscope for its *IDN? and trigger status")]
+    #[command(about = "Ask a declared usbtmc oscilloscope for its *IDN?, trigger status, and each channel's attenuation, scale, offset, coupling and bandwidth limit")]
     ScopeIdentify { instrument: String },
     #[command(about = "Read one automatic measurement of one scope channel (:MEASure:ITEM?)")]
     ScopeMeasure {
@@ -389,22 +389,58 @@ pub enum Commands {
         #[arg(long, help = "Analog channel, 1 to 4")]
         channel: u8,
     },
-    #[command(about = "Set up the scope and arm a single-shot edge trigger; changes its settings")]
+    #[command(about = "Set up the scope and arm a single-shot edge, slope or pulse trigger; changes its settings")]
     ScopeArm {
         instrument: String,
-        #[arg(long = "chan", help = "CHANNEL:VOLTS_PER_DIV[:OFFSET_V], repeat for several")]
+        #[arg(long = "chan", help = "CHANNEL[:VOLTS_PER_DIV[:OFFSET_V]][,attenuation=X][,coupling=dc|ac|gnd][,bw_limit=off|20M], repeat for several")]
         chan: Vec<String>,
         #[arg(long, help = "Seconds per division")]
         timebase: f64,
         #[arg(long, default_value_t = 0.0, allow_negative_numbers = true, help = "Horizontal position in seconds")]
         position: f64,
-        #[arg(long, help = "Edge trigger source channel")]
+        #[arg(long = "type", help = "edge (default), slope or pulse")]
+        trigger_type: Option<String>,
+        #[arg(long, help = "Trigger source channel")]
         trig_chan: u8,
-        #[arg(long, help = "positive, negative or either")]
-        slope: String,
-        #[arg(long, allow_negative_numbers = true, help = "Edge trigger level in volts")]
-        level: f64,
-        #[arg(long, default_value_t = crate::scope::DEFAULT_ARM_TIMEOUT_MS, help = "How long to wait for WAIT or RUN")]
+        #[arg(long, help = "Edge trigger: positive, negative or either")]
+        slope: Option<String>,
+        #[arg(long, allow_negative_numbers = true, help = "Edge or pulse trigger level in volts")]
+        level: Option<f64>,
+        #[arg(long, help = "Slope or pulse trigger: positive or negative")]
+        polarity: Option<String>,
+        #[arg(long, help = "Slope or pulse trigger: greater (than --lower), less (than --upper) or within")]
+        when: Option<String>,
+        #[arg(long, help = "Lower time bound in seconds (slope transition time, pulse width)")]
+        lower: Option<f64>,
+        #[arg(long, help = "Upper time bound in seconds")]
+        upper: Option<f64>,
+        #[arg(long, allow_negative_numbers = true, help = "Slope trigger upper level A in volts")]
+        level_a: Option<f64>,
+        #[arg(long, allow_negative_numbers = true, help = "Slope trigger lower level B in volts")]
+        level_b: Option<f64>,
+        #[arg(long, help = "Trigger holdoff in seconds, 8 ns to 10 s")]
+        holdoff: Option<f64>,
+        #[arg(long, help = "Trigger noise rejection: true or false")]
+        noise_reject: Option<bool>,
+        #[arg(long, help = "Edge trigger coupling: dc, ac, lf_reject or hf_reject")]
+        trig_coupling: Option<String>,
+        #[arg(long, default_value_t = crate::scope::DEFAULT_ARM_TIMEOUT_MS, help = "How long to wait, all told, for the scope to leave STOP and then arm")]
+        timeout_ms: u64,
+    },
+    #[command(about = "Run the scope continuously in auto or normal sweep, to watch a steady level; changes its settings")]
+    ScopeRun {
+        instrument: String,
+        #[arg(long, default_value = "auto", help = "auto or normal")]
+        sweep: String,
+        #[arg(long = "chan", help = "As scope-arm's --chan, repeat for several")]
+        chan: Vec<String>,
+        #[arg(long, default_value_t = crate::scope::DEFAULT_RUN_TIMEOUT_MS, help = "How long to wait for the trigger status to leave STOP")]
+        timeout_ms: u64,
+    },
+    #[command(about = "Stop the scope's acquisition (:STOP)")]
+    ScopeStop {
+        instrument: String,
+        #[arg(long, default_value_t = crate::scope::DEFAULT_STOP_TIMEOUT_MS, help = "How long to wait for STOP")]
         timeout_ms: u64,
     },
     #[command(about = "Wait for the armed scope's trigger status to read STOP")]

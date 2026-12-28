@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use crate::client::{urlencode, CoreClient};
 
-pub const SCOPE_ACTIONS: &[&str] = &["identify", "measure", "arm", "wait", "waveform", "screenshot", "query"];
+pub const SCOPE_ACTIONS: &[&str] = &["identify", "measure", "arm", "wait", "waveform", "screenshot", "query", "run", "stop"];
 pub const SCOPE_CALL_MARGIN: Duration = Duration::from_secs(30);
 pub const SCOPE_RESOURCE_HEADER: &str = "x-embarch-scope-resource";
 

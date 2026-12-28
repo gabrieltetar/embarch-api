@@ -333,14 +333,56 @@ async fn run_command(command: Commands, json: bool, config: Arc<Config>, core: C
         Commands::RemoveInstrument { name } => remove_instrument(&core, &name, json).await,
         Commands::ScopeIdentify { instrument } => scope_finish(json, crate::scope::identify(&core, &instrument).await),
         Commands::ScopeMeasure { instrument, item, channel } => scope_finish(json, crate::scope::measure(&core, &instrument, &item, channel).await),
-        Commands::ScopeArm { instrument, chan, timebase, position, trig_chan, slope, level, timeout_ms } => {
+        Commands::ScopeArm {
+            instrument,
+            chan,
+            timebase,
+            position,
+            trigger_type,
+            trig_chan,
+            slope,
+            level,
+            polarity,
+            when,
+            lower,
+            upper,
+            level_a,
+            level_b,
+            holdoff,
+            noise_reject,
+            trig_coupling,
+            timeout_ms,
+        } => {
             let channels = match chan.iter().map(|c| crate::scope::parse_channel_spec(c)).collect::<Result<Vec<_>, _>>() {
                 Ok(c) => c,
                 Err(e) => return error_result(json, e),
             };
-            let args = crate::scope::ArmArgs { channels, timebase_s: timebase, position_s: position, trigger_channel: trig_chan, slope, level_v: level, timeout_ms };
+            let trigger = crate::scope::TriggerArgs {
+                kind: trigger_type,
+                channel: trig_chan,
+                slope,
+                level_v: level,
+                polarity,
+                when,
+                lower_s: lower,
+                upper_s: upper,
+                level_a_v: level_a,
+                level_b_v: level_b,
+                holdoff_s: holdoff,
+                noise_reject,
+                coupling: trig_coupling,
+            };
+            let args = crate::scope::ArmArgs { channels, timebase_s: timebase, position_s: position, trigger, timeout_ms };
             scope_finish(json, crate::scope::arm(&core, &instrument, &args).await)
         }
+        Commands::ScopeRun { instrument, sweep, chan, timeout_ms } => {
+            let channels = match chan.iter().map(|c| crate::scope::parse_channel_spec(c)).collect::<Result<Vec<_>, _>>() {
+                Ok(c) => c,
+                Err(e) => return error_result(json, e),
+            };
+            scope_finish(json, crate::scope::run(&core, &instrument, &crate::scope::RunArgs { sweep, channels, timeout_ms }).await)
+        }
+        Commands::ScopeStop { instrument, timeout_ms } => scope_finish(json, crate::scope::stop(&core, &instrument, timeout_ms).await),
         Commands::ScopeWait { instrument, timeout_ms } => scope_finish(json, crate::scope::wait(&core, &instrument, timeout_ms).await),
         Commands::ScopeWaveform { instrument, out, channels } => scope_finish(json, crate::scope::waveform(&core, &instrument, &channels, &out).await),
         Commands::ScopeScreenshot { instrument, out } => scope_finish(json, crate::scope::screenshot(&core, &instrument, &out).await),
@@ -3216,7 +3258,7 @@ mod tests {
             .filter(|l| l.trim_start().starts_with(&format!("Command{}::", "s")))
             .count();
         assert_eq!(
-            arms, 88,
+            arms, 90,
             "the subcommand surface changed. Add the new subcommand to \
              `tests/json_surface.rs`'s `EVERY_SUBCOMMAND` (so its `--json` output \
              is checked for `schema_version`) and update this count."
