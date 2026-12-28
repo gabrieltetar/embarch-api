@@ -19,10 +19,6 @@ mod analyzer;
 
 #[derive(Clone)]
 pub struct EmbarchApi {
-    // Required by the #[tool_router]/#[tool_handler] macro pair even though
-    // #[tool_handler] (used without an explicit `router = ...` argument)
-    // rebuilds the router via `Self::tool_router()` rather than reading this
-    // field directly — matches the upstream rmcp examples' own convention.
     #[allow(dead_code)]
     tool_router: ToolRouter<Self>,
     config: Arc<Config>,
