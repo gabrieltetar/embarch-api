@@ -14,6 +14,7 @@ use serde::Deserialize;
 pub struct DeclareArgs<'a> {
     pub name: &'a str,
     pub port: &'a str,
+    pub protocol: Option<&'a str>,
     pub interface: Option<u8>,
     pub preset: Option<&'a str>,
     pub baud: Option<u32>,
@@ -160,11 +161,16 @@ pub fn terminator(name: &str) -> Result<String, String> {
 pub fn build(args: &DeclareArgs<'_>) -> Result<Instrument, String> {
     let mut port: UsbPortId = args.port.parse()?;
     port.interface = args.interface;
+    let protocol: InstrumentProtocol = args.protocol.map(str::parse).transpose()?.unwrap_or_default();
+    if !protocol.is_serial() && args.preset.is_some() {
+        return Err(format!("instrument `{}` is a {protocol}; a preset holds a serial line's facts, so leave it out", args.name));
+    }
     let p = args.preset.map(preset).transpose()?;
-    let baud = args
-        .baud
-        .or(p.as_ref().map(|p| p.baud))
-        .ok_or_else(|| format!("instrument `{}` needs a baud, or a preset ({})", args.name, PRESETS.join(", ")))?;
+    let baud = match (args.baud.or(p.as_ref().map(|p| p.baud)), protocol.is_serial()) {
+        (Some(b), _) => b,
+        (None, false) => 0,
+        (None, true) => return Err(format!("instrument `{}` needs a baud, or a preset ({})", args.name, PRESETS.join(", "))),
+    };
     let write_terminator = match args.write_terminator {
         Some(t) => terminator(t)?,
         None => p.as_ref().map_or("\n", |p| p.write).to_string(),
@@ -175,7 +181,7 @@ pub fn build(args: &DeclareArgs<'_>) -> Result<Instrument, String> {
     };
     let inst = Instrument {
         name: args.name.to_string(),
-        protocol: InstrumentProtocol::Scpi,
+        protocol,
         port,
         baud,
         write_terminator,
@@ -222,6 +228,9 @@ pub async fn carry_stored_safe_off(core: &embarch_core_client::CoreClient, inst:
 
 /// One line describing a declaration, for the CLI's human output.
 pub fn describe(inst: &Instrument) -> String {
+    if !inst.protocol.is_serial() {
+        return format!("{} on {}, a {}", inst.name, inst.port, inst.protocol);
+    }
     let t = |s: &str| s.replace('\r', "CR").replace('\n', "LF");
     format!(
         "{} on {} at {} baud, {} out / {} back, {} ms between commands, {}",
@@ -248,6 +257,17 @@ mod tests {
 
     fn args<'a>(name: &'a str, port: &'a str) -> DeclareArgs<'a> {
         DeclareArgs { name, port, ..Default::default() }
+    }
+
+    #[test]
+    fn an_analyzer_is_declared_with_no_baud_and_no_preset() {
+        let i = build(&DeclareArgs { protocol: Some("usbpd-analyzer"), ..args("pd", "04b4:f67e") }).unwrap();
+        assert_eq!((i.protocol, i.baud, i.port.vid, i.port.pid), (InstrumentProtocol::UsbPdAnalyzer, 0, 0x04b4, 0xf67e));
+        assert_eq!(describe(&i), "pd on 04b4:f67e, a usbpd-analyzer");
+        assert!(build(&DeclareArgs { protocol: Some("usbpd-analyzer"), preset: Some("et54"), ..args("pd", "04b4:f67e") }).unwrap_err().contains("preset"));
+        assert!(build(&DeclareArgs { protocol: Some("usbpd-analyzer"), ack_ok: Some("ok"), ..args("pd", "04b4:f67e") }).unwrap_err().contains("ack_ok"));
+        assert!(build(&DeclareArgs { protocol: Some("modbus"), ..args("pd", "04b4:f67e") }).unwrap_err().contains("modbus"));
+        assert!(build(&args("eload", "1a86:7523")).unwrap_err().contains("needs a baud"));
     }
 
     #[test]

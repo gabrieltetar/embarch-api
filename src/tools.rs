@@ -15,6 +15,8 @@ use embarch_core_client::{
 };
 use crate::resolve::{self, BuildChoice, Selection};
 
+mod analyzer;
+
 #[derive(Clone)]
 pub struct EmbarchApi {
     // Required by the #[tool_router]/#[tool_handler] macro pair even though
@@ -32,12 +34,16 @@ pub struct EmbarchApi {
 impl EmbarchApi {
     pub fn new(config: Arc<Config>, core: CoreClient) -> Self {
         Self {
-            tool_router: Self::tool_router(),
+            tool_router: Self::all_tools(),
             config,
             config_path: None,
             core,
             build_locks: Arc::new(BuildLocks::new()),
         }
+    }
+
+    pub(crate) fn all_tools() -> ToolRouter<Self> {
+        Self::tool_router() + Self::analyzer_tool_router()
     }
 
     pub fn with_config_path(mut self, path: std::path::PathBuf) -> Self {
@@ -630,6 +636,9 @@ pub struct DeclareInstrumentParams {
     pub port: String,
     /// Which USB interface of that device.
     pub interface: Option<u8>,
+    #[schemars(description = "\"scpi\" (default: a USB serial line) or \"usbpd-analyzer\" (a USB PD analyzer reached over its own USB endpoints, port its VID:PID, e.g. 04b4:f67e; no baud, terminators, acks or safe_off). Read it with analyzer_version, analyzer_read and the analyzer_capture tools.")]
+    #[serde(default)]
+    pub protocol: Option<String>,
     /// A known model's measured line facts: "et54" (ET54-series electronic
     /// load: 9600 baud, LF out, CR LF back, 200 ms between commands, acks
     /// "Rexecu success"/"Rexecu err"). Any field below overrides it.
@@ -1911,7 +1920,7 @@ impl EmbarchApi {
         }
     }
 
-    #[tool(description = "Declare a bench instrument Core drives over a USB serial line — an electronic load, a lab supply — via embarch-core's PUT /instruments (embarch-api decision 97, embarch-topology decision 49), or replace the one of the same name. port is VID:PID[:SERIAL] in hex; declared, never detected, so check list_serial_ports first. preset \"et54\" fills an ET54-series load's measured line facts; otherwise give baud, and terminators default to LF out and CR LF back. Declare ack_ok when the instrument acknowledges a set: every set is then checked and an unacknowledged one fails. Core refuses a second instrument one port could match together with the first: declare serials or interfaces that differ. safe_off is the list of commands, one per line, that switch the output off; Core sends them at a study's start and at a graceful stop, and a declaration without one is listed, not refused. Omit safe_off on a re-declare and the stored one is kept (PUT replaces by name); pass [] to clear it. metrology and calibration say what a reading is worth (embarch-api decision 138): U (expanded uncertainty, with its coverage factor k) and resolution decide whether a Test's limit can be judged at all; a calibration past its due date makes a verdict inconclusive; basis \"declared\" is the person's own number, and on a Core that is not attested a value you declare reads \"declared by the agent\", so declare only what a datasheet or certificate gives you. A calibration's certificate is a file path: only its SHA-256 is sent. A malformed due date, a negative U or resolution, or a range whose min is not below its max is refused before Core is called. Omit metrology or calibration on a re-declare and the stored ones are kept; metrology [] or clear_calibration drops them. Touches no hardware. Your own act only on an unattested Core: on an attested Core this is the person's, Core refuses your token with a person-scope 403, and the person makes it with `embarch-api declare-instrument --as-person` or in embarch-ui's Topology tab (embarch-api decision 143).")]
+    #[tool(description = "Declare a bench instrument Core drives over a USB serial line — an electronic load, a lab supply — or, with protocol \"usbpd-analyzer\", a USB PD analyzer Core reaches over its own USB endpoints, via embarch-core's PUT /instruments (embarch-api decision 97, embarch-topology decision 49), or replace the one of the same name. port is VID:PID[:SERIAL] in hex; declared, never detected, so check list_serial_ports first. preset \"et54\" fills an ET54-series load's measured line facts; otherwise give baud, and terminators default to LF out and CR LF back. Declare ack_ok when the instrument acknowledges a set: every set is then checked and an unacknowledged one fails. Core refuses a second instrument one port could match together with the first: declare serials or interfaces that differ. safe_off is the list of commands, one per line, that switch the output off; Core sends them at a study's start and at a graceful stop, and a declaration without one is listed, not refused. Omit safe_off on a re-declare and the stored one is kept (PUT replaces by name); pass [] to clear it. metrology and calibration say what a reading is worth (embarch-api decision 138): U (expanded uncertainty, with its coverage factor k) and resolution decide whether a Test's limit can be judged at all; a calibration past its due date makes a verdict inconclusive; basis \"declared\" is the person's own number, and on a Core that is not attested a value you declare reads \"declared by the agent\", so declare only what a datasheet or certificate gives you. A calibration's certificate is a file path: only its SHA-256 is sent. A malformed due date, a negative U or resolution, or a range whose min is not below its max is refused before Core is called. Omit metrology or calibration on a re-declare and the stored ones are kept; metrology [] or clear_calibration drops them. Touches no hardware. Your own act only on an unattested Core: on an attested Core this is the person's, Core refuses your token with a person-scope 403, and the person makes it with `embarch-api declare-instrument --as-person` or in embarch-ui's Topology tab (embarch-api decision 143).")]
     async fn declare_instrument(&self, Parameters(p): Parameters<DeclareInstrumentParams>) -> Result<CallToolResult, McpError> {
         let (metrology, calibration) = match declared_blocks(&p) {
             Ok(b) => b,
@@ -1920,6 +1929,7 @@ impl EmbarchApi {
         let args = crate::instrument::DeclareArgs {
             name: &p.name,
             port: &p.port,
+            protocol: p.protocol.as_deref(),
             interface: p.interface,
             preset: p.preset.as_deref(),
             baud: p.baud,
@@ -3089,7 +3099,7 @@ pub fn streams_json(result: &embarch_study_designer::StudyResult) -> serde_json:
     )
 }
 
-#[tool_handler]
+#[tool_handler(router = Self::all_tools())]
 impl ServerHandler for EmbarchApi {
     /// The router's own dispatch, wrapped so a call that reached a lease-gated
     /// route appends its line to the live log (`interfaces/live-log.md`) once
@@ -3103,7 +3113,7 @@ impl ServerHandler for EmbarchApi {
         let sent = request.arguments.clone().map(serde_json::Value::Object).unwrap_or(serde_json::Value::Null);
         let project = sent.get("project").and_then(|p| p.as_str()).map(str::to_string);
         let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
-        let (mut result, entries) = embarch_core_client::call_trace::scope(Self::tool_router().call(tcc)).await;
+        let (mut result, entries) = embarch_core_client::call_trace::scope(Self::all_tools().call(tcc)).await;
         let (ok, answer) = match &result {
             Ok(r) => (
                 r.is_error != Some(true),

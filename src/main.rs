@@ -1,3 +1,4 @@
+mod analyzer;
 mod bench_exchange;
 mod bootload;
 mod build_claims;
@@ -293,6 +294,8 @@ pub enum Commands {
         /// Its USB serial identity, VID:PID or VID:PID:SERIAL in hex.
         #[arg(long)]
         port: String,
+        #[arg(long, help = "scpi (default) or usbpd-analyzer: a USB PD analyzer, port its own VID:PID, with no baud.")]
+        protocol: Option<String>,
         /// Which USB interface of that device.
         #[arg(long)]
         interface: Option<u8>,
@@ -347,6 +350,11 @@ pub enum Commands {
     },
     /// List the declared bench instruments.
     ListInstruments,
+    #[command(about = "Read a declared USB PD analyzer: version, one reading, and a background capture of its PD messages, events and scope samples.")]
+    Analyzer {
+        #[command(subcommand)]
+        action: analyzer::AnalyzerAction,
+    },
     /// Retract a declared instrument. Reports removed=false, not an error,
     /// when nothing was declared under the name.
     RemoveInstrument { name: String },

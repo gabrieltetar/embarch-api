@@ -8,6 +8,9 @@ use std::time::{Duration, Instant};
 use tokio::sync::OnceCell;
 
 use crate::{CoreConfig, TokenScope};
+
+mod analyzer;
+pub use analyzer::{AnalyzerRead, AnalyzerStart};
 use embarch_topology::software::{ProbeOutcome, TopologyClass};
 
 /// Where Core's address comes from.

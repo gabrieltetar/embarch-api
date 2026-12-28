@@ -261,6 +261,7 @@ async fn run_command(command: Commands, json: bool, config: Arc<Config>, core: C
         Commands::DeclareInstrument {
             name,
             port,
+            protocol,
             interface,
             preset,
             baud,
@@ -307,6 +308,7 @@ async fn run_command(command: Commands, json: bool, config: Arc<Config>, core: C
             let args = crate::instrument::DeclareArgs {
                 name: &name,
                 port: &port,
+                protocol: protocol.as_deref(),
                 interface,
                 preset: preset.as_deref(),
                 baud,
@@ -323,6 +325,7 @@ async fn run_command(command: Commands, json: bool, config: Arc<Config>, core: C
             declare_instrument(&core, &args, json).await
         }
         Commands::ListInstruments => list_instruments(&core, json).await,
+        Commands::Analyzer { action } => crate::analyzer::run(&core, action, json).await,
         Commands::RemoveInstrument { name } => remove_instrument(&core, &name, json).await,
         Commands::RunHostStudy { study_file } => run_host_study(&core, &study_file, json).await,
         Commands::Publish { run_id, notes, report, prose, prose_author, prose_reviewed_by } => {
@@ -602,7 +605,7 @@ fn vs_baseline(
 /// through [`study_follow`]'s two NDJSON sites, and all three serialize via
 /// [`json_out`] — which is what makes decision 24's `schema_version`
 /// unconditional rather than a thing each emitter remembers (decision 50).
-fn finish(json: bool, success: bool, mut value: serde_json::Value, human: String) -> i32 {
+pub(crate) fn finish(json: bool, success: bool, mut value: serde_json::Value, human: String) -> i32 {
     crate::live_log::note_cli_answer(&human, &value);
     if json {
         // Core's entries for this call's gated routes, so a caller can cite them
@@ -624,7 +627,7 @@ fn finish(json: bool, success: bool, mut value: serde_json::Value, human: String
     }
 }
 
-fn error_result(json: bool, message: String) -> i32 {
+pub(crate) fn error_result(json: bool, message: String) -> i32 {
     finish(
         json,
         false,
@@ -3153,7 +3156,7 @@ mod tests {
             .filter(|l| l.trim_start().starts_with(&format!("Command{}::", "s")))
             .count();
         assert_eq!(
-            arms, 74,
+            arms, 75,
             "the subcommand surface changed. Add the new subcommand to \
              `tests/json_surface.rs`'s `EVERY_SUBCOMMAND` (so its `--json` output \
              is checked for `schema_version`) and update this count."
