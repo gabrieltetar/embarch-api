@@ -177,6 +177,7 @@ async fn every_outbound_call_carries_the_bearer_token() {
     };
     let _ = client.declare_instrument(&eload).await;
     let _ = client.instruments().await;
+    let _ = client.scope_call("scope", "identify", &json!({}), 0).await;
     let _ = client.remove_instrument("eload").await;
     let host: embarch_study_designer::HostStudy = serde_json::from_value(serde_json::json!({
         "name": "sweep",
@@ -321,6 +322,7 @@ async fn every_outbound_call_carries_the_bearer_token() {
         ("DELETE", "/bootload/ports"),
         ("PUT", "/instruments"),
         ("GET", "/instruments"),
+        ("POST", "/instruments/scope/scope/identify"),
         ("DELETE", "/instruments/eload"),
         ("POST", "/lease"),
         ("PUT", "/lease"),

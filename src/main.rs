@@ -21,6 +21,7 @@ mod instrument;
 mod lease;
 mod live_log;
 mod logging;
+mod scope;
 mod session_desk;
 mod patches;
 mod person_cli;
@@ -312,7 +313,7 @@ pub enum Commands {
         /// Its USB serial identity, VID:PID or VID:PID:SERIAL in hex.
         #[arg(long)]
         port: String,
-        #[arg(long, help = "scpi (default) or usbpd-analyzer: a USB PD analyzer, port its own VID:PID, with no baud.")]
+        #[arg(long, help = "scpi (default, a serial line); usbpd-analyzer (a USB PD analyzer, port its own VID:PID); or usbtmc (a USB-TMC instrument such as a bench oscilloscope, reached through Core's VISA library). The last two take no baud, terminators, acks, preset or safe-off.")]
         protocol: Option<String>,
         /// Which USB interface of that device.
         #[arg(long)]
@@ -381,6 +382,56 @@ pub enum Commands {
     /// Retract a declared instrument. Reports removed=false, not an error,
     /// when nothing was declared under the name.
     RemoveInstrument { name: String },
+    #[command(about = "Ask a declared usbtmc oscilloscope for its *IDN? and trigger status")]
+    ScopeIdentify { instrument: String },
+    #[command(about = "Read one automatic measurement of one scope channel (:MEASure:ITEM?)")]
+    ScopeMeasure {
+        instrument: String,
+        #[arg(long, help = "The scope's measurement name: VPP, VMAX, FREQuency, ...")]
+        item: String,
+        #[arg(long, help = "Analog channel, 1 to 4")]
+        channel: u8,
+    },
+    #[command(about = "Set up the scope and arm a single-shot edge trigger; changes its settings")]
+    ScopeArm {
+        instrument: String,
+        #[arg(long = "chan", help = "CHANNEL:VOLTS_PER_DIV[:OFFSET_V], repeat for several")]
+        chan: Vec<String>,
+        #[arg(long, help = "Seconds per division")]
+        timebase: f64,
+        #[arg(long, default_value_t = 0.0, allow_negative_numbers = true, help = "Horizontal position in seconds")]
+        position: f64,
+        #[arg(long, help = "Edge trigger source channel")]
+        trig_chan: u8,
+        #[arg(long, help = "positive, negative or either")]
+        slope: String,
+        #[arg(long, allow_negative_numbers = true, help = "Edge trigger level in volts")]
+        level: f64,
+        #[arg(long, default_value_t = crate::scope::DEFAULT_ARM_TIMEOUT_MS, help = "How long to wait for WAIT or RUN")]
+        timeout_ms: u64,
+    },
+    #[command(about = "Wait for the armed scope's trigger status to read STOP")]
+    ScopeWait {
+        instrument: String,
+        #[arg(long, default_value_t = crate::scope::DEFAULT_WAIT_TIMEOUT_MS)]
+        timeout_ms: u64,
+    },
+    #[command(about = "Write the scope's on-screen waveform of each channel to a CSV")]
+    ScopeWaveform {
+        instrument: String,
+        out: std::path::PathBuf,
+        #[arg(required = true)]
+        channels: Vec<u8>,
+    },
+    #[command(about = "Save the scope's screen as a PNG")]
+    ScopeScreenshot { instrument: String, out: std::path::PathBuf },
+    #[command(about = "Send one SCPI query (its header ends in ?) and print the reply")]
+    ScopeQuery {
+        instrument: String,
+        line: String,
+        #[arg(long, help = "The reply is an IEEE 488.2 block: return it base64")]
+        block: bool,
+    },
     /// Run a host study: Core runs its Exchange, Instrument, Wait and Prompt
     /// steps itself, with no dev bench (embarch-core decisions 95, 105).
     /// Prints the study id; follow it with `study-status <id> --follow`.

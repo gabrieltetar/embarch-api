@@ -1716,7 +1716,7 @@ fn capture_query(after: Option<u64>, limit: Option<u64>, id: Option<&str>) -> Ve
 /// but it is free-form and reaches this from a config-declared command, so
 /// encoding it is not optional. Hand-rolled rather than adding a dependency
 /// for one call site.
-fn urlencode(raw: &str) -> String {
+pub(crate) fn urlencode(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for byte in raw.as_bytes() {
         match byte {

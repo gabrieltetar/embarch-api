@@ -106,6 +106,14 @@ impl EmbarchApi {
         }
     }
 
+    fn scope_result(report: crate::scope::Report) -> Result<CallToolResult, McpError> {
+        if report.success {
+            Self::ok_json(report.value)
+        } else {
+            Self::err_json(report.value)
+        }
+    }
+
     fn err_text(message: impl Into<String>) -> Result<CallToolResult, McpError> {
         Ok(CallToolResult::error(vec![ContentBlock::text(message.into())]))
     }
@@ -632,7 +640,7 @@ pub struct DeclareInstrumentParams {
     pub port: String,
     /// Which USB interface of that device.
     pub interface: Option<u8>,
-    #[schemars(description = "\"scpi\" (default: a USB serial line) or \"usbpd-analyzer\" (a USB PD analyzer reached over its own USB endpoints, port its VID:PID, e.g. 04b4:f67e; no baud, terminators, acks or safe_off). Read it with analyzer_version, analyzer_read and the analyzer_capture tools.")]
+    #[schemars(description = "\"scpi\" (default: a USB serial line); \"usbpd-analyzer\" (a USB PD analyzer reached over its own USB endpoints, port its VID:PID, e.g. 04b4:f67e; read it with analyzer_version, analyzer_read and the analyzer_capture tools); or \"usbtmc\" (a USB Test and Measurement Class instrument such as a bench oscilloscope, reached through Core's machine's VISA library, port its VID:PID[:SERIAL]; drive it with the scope_* tools). The last two take no baud, terminators, acks, preset or safe_off.")]
     #[serde(default)]
     pub protocol: Option<String>,
     /// A known model's measured line facts: "et54" (ET54-series electronic
@@ -1965,7 +1973,7 @@ impl EmbarchApi {
         }
     }
 
-    #[tool(description = "Declare a bench instrument Core drives over a USB serial line — an electronic load, a lab supply — or, with protocol \"usbpd-analyzer\", a USB PD analyzer Core reaches over its own USB endpoints, via embarch-core's PUT /instruments (embarch-api decision 97, embarch-topology decision 49), or replace the one of the same name. port is VID:PID[:SERIAL] in hex; declared, never detected, so check list_serial_ports first. preset \"et54\" fills an ET54-series load's measured line facts; otherwise give baud, and terminators default to LF out and CR LF back. Declare ack_ok when the instrument acknowledges a set: every set is then checked and an unacknowledged one fails. Core refuses a second instrument one port could match together with the first: declare serials or interfaces that differ. safe_off is the list of commands, one per line, that switch the output off; Core sends them at a study's start and at a graceful stop, and a declaration without one is listed, not refused. Omit safe_off on a re-declare and the stored one is kept (PUT replaces by name); pass [] to clear it. metrology and calibration say what a reading is worth (embarch-api decision 138): U (expanded uncertainty, with its coverage factor k) and resolution decide whether a Test's limit can be judged at all; a calibration past its due date makes a verdict inconclusive; basis \"declared\" is the person's own number, and on a Core that is not attested a value you declare reads \"declared by the agent\", so declare only what a datasheet or certificate gives you. A calibration's certificate is a file path: only its SHA-256 is sent. A malformed due date, a negative U or resolution, or a range whose min is not below its max is refused before Core is called. Omit metrology or calibration on a re-declare and the stored ones are kept; metrology [] or clear_calibration drops them. Touches no hardware. Your own act only on an unattested Core: on an attested Core this is the person's, Core refuses your token with a person-scope 403, and the person makes it with `embarch-api declare-instrument --as-person` or in embarch-ui's Topology tab (embarch-api decision 143).")]
+    #[tool(description = "Declare a bench instrument Core drives over a USB serial line — an electronic load, a lab supply — or, with protocol \"usbpd-analyzer\", a USB PD analyzer Core reaches over its own USB endpoints, or, with protocol \"usbtmc\", a bench oscilloscope Core reaches through its machine's VISA library, via embarch-core's PUT /instruments (embarch-api decision 97, embarch-topology decision 49), or replace the one of the same name. port is VID:PID[:SERIAL] in hex; declared, never detected, so check list_serial_ports first. preset \"et54\" fills an ET54-series load's measured line facts; otherwise give baud, and terminators default to LF out and CR LF back. Declare ack_ok when the instrument acknowledges a set: every set is then checked and an unacknowledged one fails. Core refuses a second instrument one port could match together with the first: declare serials or interfaces that differ. safe_off is the list of commands, one per line, that switch the output off; Core sends them at a study's start and at a graceful stop, and a declaration without one is listed, not refused. Omit safe_off on a re-declare and the stored one is kept (PUT replaces by name); pass [] to clear it. metrology and calibration say what a reading is worth (embarch-api decision 138): U (expanded uncertainty, with its coverage factor k) and resolution decide whether a Test's limit can be judged at all; a calibration past its due date makes a verdict inconclusive; basis \"declared\" is the person's own number, and on a Core that is not attested a value you declare reads \"declared by the agent\", so declare only what a datasheet or certificate gives you. A calibration's certificate is a file path: only its SHA-256 is sent. A malformed due date, a negative U or resolution, or a range whose min is not below its max is refused before Core is called. Omit metrology or calibration on a re-declare and the stored ones are kept; metrology [] or clear_calibration drops them. Touches no hardware. Your own act only on an unattested Core: on an attested Core this is the person's, Core refuses your token with a person-scope 403, and the person makes it with `embarch-api declare-instrument --as-person` or in embarch-ui's Topology tab (embarch-api decision 143).")]
     async fn declare_instrument(&self, Parameters(p): Parameters<DeclareInstrumentParams>) -> Result<CallToolResult, McpError> {
         let (metrology, calibration) = match declared_blocks(&p) {
             Ok(b) => b,
@@ -3127,6 +3135,42 @@ impl EmbarchApi {
                 "study_stream_load failed for '{study_id}' stream '{name}': {e:#}"
             )),
         }
+    }
+
+    #[tool(description = "Ask a declared usbtmc bench oscilloscope who it is, via embarch-core's POST /instruments/{name}/scope/identify (embarch-core decision 172): its *IDN? reply and its trigger status (STOP, WAIT, RUN, TD, AUTO). Reads only. Lease-gated: with a bench lease live only its holder's calls are admitted, and every call is refused while a study runs; each call is one entry in Core's call log. Core opens the scope through its machine's VISA library for the call and closes it after: 409 when it is not enumerated or is busy with another scope call, 503 when another program holds it for 10 s, 502 when the scope did not answer.")]
+    async fn scope_identify(&self, Parameters(p): Parameters<crate::scope::ScopeIdentifyParams>) -> Result<CallToolResult, McpError> {
+        Self::scope_result(crate::scope::identify(&self.core, &p.instrument).await)
+    }
+
+    #[tool(description = "Read one of a usbtmc bench oscilloscope's automatic measurements of one channel, via POST /instruments/{name}/scope/measure (:MEASure:ITEM? <item>,CHANnel<n>). value is the number, or null when the scope answers 9.9E37 (no valid measurement on screen); reply is its raw text. Reads only. Lease-gated: with a bench lease live only its holder's calls are admitted, and every call is refused while a study runs; each call is one entry in Core's call log. Core opens the scope through its machine's VISA library for the call and closes it after: 409 when it is not enumerated or is busy with another scope call, 503 when another program holds it for 10 s, 502 when the scope did not answer.")]
+    async fn scope_measure(&self, Parameters(p): Parameters<crate::scope::ScopeMeasureParams>) -> Result<CallToolResult, McpError> {
+        Self::scope_result(crate::scope::measure(&self.core, &p.instrument, &p.item, p.channel).await)
+    }
+
+    #[tool(description = "Set up a usbtmc bench oscilloscope and arm a single-shot edge trigger, via POST /instruments/{name}/scope/arm: switches on and scales each named channel, sets the timebase and its position, an edge trigger on trigger_channel at level_v, then :SINGle, and waits up to timeout_ms for the trigger status to read WAIT or RUN. THIS CHANGES THE SCOPE'S SETTINGS: run it only when the person asked for the scope to be set up, never while they are using it by hand. armed false is reported as a failure; with trigger_status STOP it can also mean the edge came before the first poll, so read the waveform before re-arming. Lease-gated: with a bench lease live only its holder's calls are admitted, and every call is refused while a study runs; each call is one entry in Core's call log. Core opens the scope through its machine's VISA library for the call and closes it after: 409 when it is not enumerated or is busy with another scope call, 503 when another program holds it for 10 s, 502 when the scope did not answer.")]
+    async fn scope_arm(&self, Parameters(p): Parameters<crate::scope::ScopeArmParams>) -> Result<CallToolResult, McpError> {
+        Self::scope_result(crate::scope::arm(&self.core, &p.instrument, &p.args()).await)
+    }
+
+    #[tool(description = "Wait for an armed usbtmc bench oscilloscope to trigger, via POST /instruments/{name}/scope/wait: polls :TRIGger:STATus? every 100 ms until it reads STOP or timeout_ms (default 30000, max 300000) runs out. triggered false is reported as a failure with the last trigger status. Reads only. Arm with scope_arm, then drive the DUT (reset, signal_exchange) while this waits or before it. Lease-gated: with a bench lease live only its holder's calls are admitted, and every call is refused while a study runs; each call is one entry in Core's call log. Core opens the scope through its machine's VISA library for the call and closes it after: 409 when it is not enumerated or is busy with another scope call, 503 when another program holds it for 10 s, 502 when the scope did not answer.")]
+    async fn scope_wait(&self, Parameters(p): Parameters<crate::scope::ScopeWaitParams>) -> Result<CallToolResult, McpError> {
+        let timeout_ms = p.timeout_ms.unwrap_or(crate::scope::DEFAULT_WAIT_TIMEOUT_MS);
+        Self::scope_result(crate::scope::wait(&self.core, &p.instrument, timeout_ms).await)
+    }
+
+    #[tool(description = "Read what a usbtmc bench oscilloscope shows of each named channel, via POST /instruments/{name}/scope/waveform, and write it as a CSV at out on this machine: a time_s column and one ch<n>_v column per channel, the screen's points (NORMal mode, BYTE format) scaled by each channel's own :WAVeform:PREamble?. Returns each channel's preamble and point count, not the samples. Sets only the waveform readout's source, mode and format, never the acquisition. Lease-gated: with a bench lease live only its holder's calls are admitted, and every call is refused while a study runs; each call is one entry in Core's call log. Core opens the scope through its machine's VISA library for the call and closes it after: 409 when it is not enumerated or is busy with another scope call, 503 when another program holds it for 10 s, 502 when the scope did not answer.")]
+    async fn scope_waveform(&self, Parameters(p): Parameters<crate::scope::ScopeWaveformParams>) -> Result<CallToolResult, McpError> {
+        Self::scope_result(crate::scope::waveform(&self.core, &p.instrument, &p.channels, std::path::Path::new(&p.out)).await)
+    }
+
+    #[tool(description = "Save what a usbtmc bench oscilloscope's screen shows as a PNG at out on this machine, via POST /instruments/{name}/scope/screenshot (:DISPlay:DATA?; Core turns a 24-bit BMP into a PNG). Reads only. Lease-gated: with a bench lease live only its holder's calls are admitted, and every call is refused while a study runs; each call is one entry in Core's call log. Core opens the scope through its machine's VISA library for the call and closes it after: 409 when it is not enumerated or is busy with another scope call, 503 when another program holds it for 10 s, 502 when the scope did not answer.")]
+    async fn scope_screenshot(&self, Parameters(p): Parameters<crate::scope::ScopeScreenshotParams>) -> Result<CallToolResult, McpError> {
+        Self::scope_result(crate::scope::screenshot(&self.core, &p.instrument, std::path::Path::new(&p.out)).await)
+    }
+
+    #[tool(description = "Send one SCPI query the other scope tools do not cover to a usbtmc bench oscilloscope and return its reply, via POST /instruments/{name}/scope/query. Core refuses a line whose header does not end in `?` or that holds `;`, so this tool changes no setting. block true reads the reply as an IEEE 488.2 definite-length block and returns its payload base64. Lease-gated: with a bench lease live only its holder's calls are admitted, and every call is refused while a study runs; each call is one entry in Core's call log. Core opens the scope through its machine's VISA library for the call and closes it after: 409 when it is not enumerated or is busy with another scope call, 503 when another program holds it for 10 s, 502 when the scope did not answer.")]
+    async fn scope_query(&self, Parameters(p): Parameters<crate::scope::ScopeQueryParams>) -> Result<CallToolResult, McpError> {
+        Self::scope_result(crate::scope::query(&self.core, &p.instrument, &p.line, p.block).await)
     }
 }
 

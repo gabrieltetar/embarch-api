@@ -98,6 +98,13 @@ const EVERY_SUBCOMMAND: &[&[&str]] = &[
     &["alerts"],
     &["call-log", "--seq", "0"],
     &["list-serial-ports"],
+    &["scope-identify", "some-scope"],
+    &["scope-measure", "some-scope", "--item", "VPP", "--channel", "1"],
+    &["scope-arm", "some-scope", "--chan", "1:0.5:0", "--timebase", "0.001", "--trig-chan", "1", "--slope", "positive", "--level", "1.5"],
+    &["scope-wait", "some-scope", "--timeout-ms", "100"],
+    &["scope-waveform", "some-scope", "/no/such/dir/trace.csv", "1"],
+    &["scope-screenshot", "some-scope", "/no/such/dir/screen.png"],
+    &["scope-query", "some-scope", ":TRIGger:STATus?"],
     &[
         "declare-signal",
         "--name",

@@ -16,6 +16,7 @@ pub mod client;
 pub mod config_discovery;
 pub mod container;
 pub mod lease_gate;
+pub mod scope;
 pub mod sse;
 pub mod study_events;
 pub mod token_discovery;

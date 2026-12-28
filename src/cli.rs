@@ -331,6 +331,20 @@ async fn run_command(command: Commands, json: bool, config: Arc<Config>, core: C
         Commands::AnalyzerCaptureRead(a) => crate::analyzer::capture_read(&core, a, json).await,
         Commands::AnalyzerCaptureStop(a) => crate::analyzer::capture_stop(&core, a, json).await,
         Commands::RemoveInstrument { name } => remove_instrument(&core, &name, json).await,
+        Commands::ScopeIdentify { instrument } => scope_finish(json, crate::scope::identify(&core, &instrument).await),
+        Commands::ScopeMeasure { instrument, item, channel } => scope_finish(json, crate::scope::measure(&core, &instrument, &item, channel).await),
+        Commands::ScopeArm { instrument, chan, timebase, position, trig_chan, slope, level, timeout_ms } => {
+            let channels = match chan.iter().map(|c| crate::scope::parse_channel_spec(c)).collect::<Result<Vec<_>, _>>() {
+                Ok(c) => c,
+                Err(e) => return error_result(json, e),
+            };
+            let args = crate::scope::ArmArgs { channels, timebase_s: timebase, position_s: position, trigger_channel: trig_chan, slope, level_v: level, timeout_ms };
+            scope_finish(json, crate::scope::arm(&core, &instrument, &args).await)
+        }
+        Commands::ScopeWait { instrument, timeout_ms } => scope_finish(json, crate::scope::wait(&core, &instrument, timeout_ms).await),
+        Commands::ScopeWaveform { instrument, out, channels } => scope_finish(json, crate::scope::waveform(&core, &instrument, &channels, &out).await),
+        Commands::ScopeScreenshot { instrument, out } => scope_finish(json, crate::scope::screenshot(&core, &instrument, &out).await),
+        Commands::ScopeQuery { instrument, line, block } => scope_finish(json, crate::scope::query(&core, &instrument, &line, block).await),
         Commands::RunHostStudy { study_file } => run_host_study(&core, &study_file, json).await,
         Commands::Publish { run_id, notes, report, prose, prose_author, prose_reviewed_by } => {
             let args = PublishArgs {
@@ -656,6 +670,10 @@ pub(crate) fn finish(json: bool, success: bool, mut value: serde_json::Value, hu
     } else {
         1
     }
+}
+
+fn scope_finish(json: bool, report: crate::scope::Report) -> i32 {
+    finish(json, report.success, report.value, report.human)
 }
 
 pub(crate) fn error_result(json: bool, message: String) -> i32 {
@@ -3198,7 +3216,7 @@ mod tests {
             .filter(|l| l.trim_start().starts_with(&format!("Command{}::", "s")))
             .count();
         assert_eq!(
-            arms, 81,
+            arms, 88,
             "the subcommand surface changed. Add the new subcommand to \
              `tests/json_surface.rs`'s `EVERY_SUBCOMMAND` (so its `--json` output \
              is checked for `schema_version`) and update this count."

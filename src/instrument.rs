@@ -165,6 +165,10 @@ pub fn build(args: &DeclareArgs<'_>) -> Result<Instrument, String> {
     if !protocol.is_serial() && args.preset.is_some() {
         return Err(format!("instrument `{}` is a {protocol}; a preset holds a serial line's facts, so leave it out", args.name));
     }
+    let serial_line_facts = [("baud", args.baud.is_some()), ("write_terminator", args.write_terminator.is_some()), ("read_terminator", args.read_terminator.is_some())];
+    if let Some((field, _)) = serial_line_facts.iter().find(|(_, given)| !protocol.is_serial() && *given) {
+        return Err(format!("instrument `{}` is a {protocol}, which has no serial line: leave {field} out", args.name));
+    }
     let p = args.preset.map(preset).transpose()?;
     let baud = match (args.baud.or(p.as_ref().map(|p| p.baud)), protocol.is_serial()) {
         (Some(b), _) => b,
@@ -213,7 +217,7 @@ pub async fn carry_stored_safe_off(core: &embarch_core_client::CoreClient, inst:
         .await
         .map_err(|e| format!("could not read the stored `{}` to carry its safe_off over the re-declare (pass safe_off, empty to clear): {e:#}", inst.name))?;
     if let Some(old) = stored.into_iter().find(|i| i.name == inst.name) {
-        if args.safe_off.is_none() {
+        if args.safe_off.is_none() && inst.protocol == old.protocol {
             inst.safe_off = old.safe_off;
         }
         if args.metrology.is_none() {
@@ -301,6 +305,23 @@ mod tests {
         assert!(i.safe_off.is_empty() && describe(&i).ends_with("no safe-off"));
         let bad = vec!["a\nb".to_string()];
         assert!(build(&DeclareArgs { baud: Some(9600), safe_off: Some(&bad), ..args("eload", "1a86:7523") }).unwrap_err().contains("safe_off"));
+    }
+
+    #[test]
+    fn a_usbtmc_declaration_takes_no_serial_line_facts() {
+        let i = build(&DeclareArgs { protocol: Some("usbtmc"), ..args("scope", "1ab1:0515:SN1") }).unwrap();
+        assert_eq!((i.protocol, i.baud, i.port.serial.as_deref()), (InstrumentProtocol::Usbtmc, 0, Some("SN1")));
+        assert_eq!(describe(&i), "scope on 1ab1:0515:SN1, a usbtmc");
+        for (field, a) in [
+            ("baud", DeclareArgs { protocol: Some("USBTMC"), baud: Some(9600), ..args("scope", "1ab1:0515") }),
+            ("preset", DeclareArgs { protocol: Some("usbtmc"), preset: Some("et54"), ..args("scope", "1ab1:0515") }),
+            ("read_terminator", DeclareArgs { protocol: Some("usbtmc"), read_terminator: Some("lf"), ..args("scope", "1ab1:0515") }),
+        ] {
+            let err = build(&a).unwrap_err();
+            assert!(err.contains("usbtmc") && err.contains(field), "{field}: {err}");
+        }
+        assert!(build(&DeclareArgs { protocol: Some("gpib"), ..args("scope", "1ab1:0515") }).unwrap_err().contains("scpi, usbpd-analyzer, usbtmc"));
+        assert_eq!(build(&DeclareArgs { protocol: Some("scpi"), baud: Some(9600), ..args("psu", "0483:5740") }).unwrap().protocol, InstrumentProtocol::Scpi);
     }
 
     #[test]
