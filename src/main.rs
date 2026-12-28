@@ -304,9 +304,7 @@ pub enum Commands {
     /// Retract the DUT's declared bootload ports. Reports removed=false, not
     /// an error, when none were declared.
     ClearBootloadPorts,
-    /// Declare a bench instrument Core drives over a USB serial line (an
-    /// electronic load, a supply), or replace the one of the same name.
-    /// `--preset et54` fills the line facts of an ET54-series load.
+    #[command(about = "Declare a bench instrument, or replace the one of the same name: a serial SCPI instrument (an electronic load, a supply; --preset et54 fills an ET54-series load's line facts), or with --protocol usbtmc a USB-TMC one such as a bench oscilloscope")]
     DeclareInstrument {
         /// What study steps and instrument steps call it.
         name: String,
@@ -321,8 +319,7 @@ pub enum Commands {
         /// A known model's line facts (et54). Explicit flags override it.
         #[arg(long)]
         preset: Option<String>,
-        /// Required without a preset.
-        #[arg(long)]
+        #[arg(long, help = "Required without a preset for a scpi instrument; refused for usbtmc")]
         baud: Option<u32>,
         /// lf, cr or crlf (default lf).
         #[arg(long)]

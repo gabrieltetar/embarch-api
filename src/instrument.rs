@@ -155,9 +155,6 @@ pub fn terminator(name: &str) -> Result<String, String> {
     }
 }
 
-/// The declaration `args` describe. A preset fills what is not given; with
-/// no preset, `baud` is required and the terminators default to LF out and
-/// CR LF back.
 pub fn build(args: &DeclareArgs<'_>) -> Result<Instrument, String> {
     let mut port: UsbPortId = args.port.parse()?;
     port.interface = args.interface;
@@ -203,9 +200,7 @@ pub fn build(args: &DeclareArgs<'_>) -> Result<Instrument, String> {
 
 /// `PUT /instruments` replaces an instrument by name, so a declaration that
 /// leaves `safe_off`, `metrology` or `calibration` out would drop one
-/// declared by another path (decisions 97, 138). For each the caller did not
-/// give, copy the stored instrument's into `inst`; an explicit value, an empty
-/// list included, is sent as given. A stored value that cannot be read is an error, never a
+/// declared by another path (decisions 97, 138). A stored value that cannot be read is an error, never a
 /// silent drop.
 pub async fn carry_stored_safe_off(core: &embarch_core_client::CoreClient, inst: &mut Instrument, args: &DeclareArgs<'_>) -> Result<(), String> {
     let keeps_calibration = args.calibration.is_none() && !args.clear_calibration;

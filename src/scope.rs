@@ -295,7 +295,7 @@ pub struct ScopeScreenshotParams {
 pub struct ScopeQueryParams {
     #[schemars(description = INSTRUMENT_HELP)]
     pub instrument: String,
-    #[schemars(description = "One SCPI query: its header ends in `?`, no `;`, no CR or LF; the terminator is added.")]
+    #[schemars(description = "One SCPI query in printable ASCII: a header ending in `?`, then its parameters after a space; no `;`; the terminator is added. *TST?, *CAL?, *ESR?, :SYSTem:ERRor? and the :STATus event register queries are refused.")]
     pub line: String,
     #[schemars(description = "The reply is an IEEE 488.2 definite-length block: return its payload base64 instead of a text line.")]
     #[serde(default)]

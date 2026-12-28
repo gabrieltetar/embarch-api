@@ -647,7 +647,7 @@ pub struct DeclareInstrumentParams {
     /// load: 9600 baud, LF out, CR LF back, 200 ms between commands, acks
     /// "Rexecu success"/"Rexecu err"). Any field below overrides it.
     pub preset: Option<String>,
-    /// Required without a preset.
+    #[schemars(description = "Required without a preset for a scpi instrument; refused for usbtmc.")]
     pub baud: Option<u32>,
     /// "lf", "cr" or "crlf"; default "lf".
     pub write_terminator: Option<String>,
@@ -3168,7 +3168,7 @@ impl EmbarchApi {
         Self::scope_result(crate::scope::screenshot(&self.core, &p.instrument, std::path::Path::new(&p.out)).await)
     }
 
-    #[tool(description = "Send one SCPI query the other scope tools do not cover to a usbtmc bench oscilloscope and return its reply, via POST /instruments/{name}/scope/query. Core refuses a line whose header does not end in `?` or that holds `;`, so this tool changes no setting. block true reads the reply as an IEEE 488.2 definite-length block and returns its payload base64. Lease-gated: with a bench lease live only its holder's calls are admitted, and every call is refused while a study runs; each call is one entry in Core's call log. Core opens the scope through its machine's VISA library for the call and closes it after: 409 when it is not enumerated or is busy with another scope call, 503 when another program holds it for 10 s, 502 when the scope did not answer.")]
+    #[tool(description = "Send one SCPI query the other scope tools do not cover to a usbtmc bench oscilloscope and return its reply, via POST /instruments/{name}/scope/query. Core refuses a line that is not printable ASCII, holds `;`, or whose header is not a SCPI header ending in `?`, and refuses the queries that act on the scope: *TST? (self-test, which can abort an armed single shot), *CAL? (calibration), and the reads that clear what they read, *ESR?, :SYSTem:ERRor[:NEXT]?, :STATus:OPERation[:EVENt]? and :STATus:QUEStionable[:EVENt]?, in any short or long spelling. So this tool changes no setting and clears no status. block true reads the reply as an IEEE 488.2 definite-length block and returns its payload base64. Lease-gated: with a bench lease live only its holder's calls are admitted, and every call is refused while a study runs; each call is one entry in Core's call log. Core opens the scope through its machine's VISA library for the call and closes it after: 409 when it is not enumerated or is busy with another scope call, 503 when another program holds it for 10 s, 502 when the scope did not answer.")]
     async fn scope_query(&self, Parameters(p): Parameters<crate::scope::ScopeQueryParams>) -> Result<CallToolResult, McpError> {
         Self::scope_result(crate::scope::query(&self.core, &p.instrument, &p.line, p.block).await)
     }
