@@ -1090,7 +1090,7 @@ pub enum Commands {
         /// Core's default and cap apply.
         #[arg(long)]
         max_bytes: Option<u64>,
-        #[arg(long, conflicts_with = "max_s", help = "Record until the bench lease ends (embarch-core decision 172); needs the lease; --max-bytes is then the disk cap")]
+        #[arg(long, conflicts_with = "max_s", help = "Record until the bench lease ends (embarch-core decision 173); needs the lease; --max-bytes is then the disk cap")]
         until_lease_end: bool,
     },
     /// Print a background capture's text from byte offset --after, and on
@@ -1127,7 +1127,7 @@ pub enum Commands {
         #[command(flatten)]
         filter: CaptureFilterArgs,
     },
-    #[command(about = "Write a capture's raw bytes and its timestamped lines (JSON lines) into a directory (embarch-core decision 172)")]
+    #[command(about = "Write a capture's raw bytes and its timestamped lines (JSON lines) into a directory (embarch-core decision 173)")]
     CaptureExport {
         signal: String,
         #[arg(long)]

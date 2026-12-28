@@ -4135,7 +4135,7 @@ impl CoreClient {
         }
         let stopped = self.signal_capture_stop(name, None, Some(0), Some(&resp.id)).await;
         Err(anyhow!(
-            "this embarch-core predates until_lease_end (embarch-core decision 172) and started capture {} with its default max_s instead; {}",
+            "this embarch-core predates until_lease_end (embarch-core decision 173) and started capture {} with its default max_s instead; {}",
             resp.id,
             if stopped.is_ok() { "it was stopped".to_string() } else { format!("stop it with capture_stop: {}", stopped.err().map(|e| format!("{e:#}")).unwrap_or_default()) }
         ))
@@ -4154,7 +4154,7 @@ impl CoreClient {
         query.extend(lines.query());
         let resp: SignalCaptureResponse = self.send(self.client.get(url).query(&query), self.status_timeout).await?;
         if resp.entries.is_none() {
-            return Err(anyhow!("this embarch-core predates format=lines (embarch-core decision 172): it answered with text and no entries"));
+            return Err(anyhow!("this embarch-core predates format=lines (embarch-core decision 173): it answered with text and no entries"));
         }
         Ok(resp)
     }
@@ -4173,7 +4173,7 @@ impl CoreClient {
         let number = |n: &str| {
             header(n)
                 .and_then(|v| v.parse::<u64>().ok())
-                .ok_or_else(|| anyhow!("embarch-core's raw capture answer has no {n} header: this Core predates format=raw (embarch-core decision 172)"))
+                .ok_or_else(|| anyhow!("embarch-core's raw capture answer has no {n} header: this Core predates format=raw (embarch-core decision 173)"))
         };
         let head = CaptureRawChunk {
             id: header("x-embarch-capture-id").unwrap_or_default(),
@@ -4191,7 +4191,7 @@ impl CoreClient {
         let head = self.signal_capture_read(name, None, Some(0), id).await?;
         if head.until_lease_end.is_none() {
             return Err(anyhow!(
-                "this embarch-core predates DELETE keep=true (embarch-core decision 172): it would stop and drop capture {} and lose its bytes, so nothing was stopped; read it with capture_read, then stop it without export_dir",
+                "this embarch-core predates DELETE keep=true (embarch-core decision 173): it would stop and drop capture {} and lose its bytes, so nothing was stopped; read it with capture_read, then stop it without export_dir",
                 head.id
             ));
         }

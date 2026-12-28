@@ -2487,7 +2487,7 @@ impl EmbarchApi {
         }
     }
 
-    #[tool(description = "Start recording one declared signal's console in the background, via embarch-core's POST /signals/{signal}/capture (embarch-core decision 92). Returns at once with id and state; take no hardware lock, so signal_exchange on another signal, flash and reset run while it records. Read it with capture_read, end it with capture_stop. One capture per signal (a second start is a 409 naming the first); direct routes only. max_s and max_bytes: Core's defaults and caps apply, an out-of-range value is its 400. until_lease_end: true (embarch-core decision 172) records for as long as the session holds the bench lease instead of max_s, streamed to disk on Core's machine; it ends when the lease is released, expires, idles out or moves to a Test run (a renew keeps it), and stays readable afterwards: no restart loop is needed.")]
+    #[tool(description = "Start recording one declared signal's console in the background, via embarch-core's POST /signals/{signal}/capture (embarch-core decision 92). Returns at once with id and state; take no hardware lock, so signal_exchange on another signal, flash and reset run while it records. Read it with capture_read, end it with capture_stop. One capture per signal (a second start is a 409 naming the first); direct routes only. max_s and max_bytes: Core's defaults and caps apply, an out-of-range value is its 400. until_lease_end: true (embarch-core decision 173) records for as long as the session holds the bench lease instead of max_s, streamed to disk on Core's machine; it ends when the lease is released, expires, idles out or moves to a Test run (a renew keeps it), and stays readable afterwards: no restart loop is needed.")]
     async fn capture_start(
         &self,
         Parameters(CaptureStartParams { signal, max_s, max_bytes, until_lease_end }): Parameters<CaptureStartParams>,
@@ -2503,7 +2503,7 @@ impl EmbarchApi {
         }
     }
 
-    #[tool(description = "Read a background capture's text, via GET /signals/{signal}/capture. Offsets are bytes into the capture's stream: pass the reply's next_offset back as `after` to get only what is new (this tool keeps no state). Returns text, next_offset, state (running, reopening, stopped, expired, byte_cap), running, total_bytes and gaps. state reopening with a gaps entry is a USB device re-enumerating (a reset), not a failure: the text holds [embarch: port lost] and [embarch: port reopened] markers and the capture goes on. lines, clean, prompt, include and exclude (embarch-core decision 172) answer complete lines as entries [{t, offset, text}] with Core's host UTC receive time, filtered, plus dropped (how many the filter removed); next_offset still moves past dropped lines, so a poll gets only what is new.")]
+    #[tool(description = "Read a background capture's text, via GET /signals/{signal}/capture. Offsets are bytes into the capture's stream: pass the reply's next_offset back as `after` to get only what is new (this tool keeps no state). Returns text, next_offset, state (running, reopening, stopped, expired, byte_cap), running, total_bytes and gaps. state reopening with a gaps entry is a USB device re-enumerating (a reset), not a failure: the text holds [embarch: port lost] and [embarch: port reopened] markers and the capture goes on. lines, clean, prompt, include and exclude (embarch-core decision 173) answer complete lines as entries [{t, offset, text}] with Core's host UTC receive time, filtered, plus dropped (how many the filter removed); next_offset still moves past dropped lines, so a poll gets only what is new.")]
     async fn capture_read(
         &self,
         Parameters(CaptureReadParams { signal, after, limit, id, lines, clean, prompt, include, exclude }): Parameters<CaptureReadParams>,
@@ -2537,7 +2537,7 @@ impl EmbarchApi {
         }
     }
 
-    #[tool(description = "Write a background capture to files on this MCP server's machine, via GET /signals/{signal}/capture (embarch-core decision 172): every byte to <dir>/<signal>-<started_utc_ms>-<id>.raw and every line as {t, offset, text} JSON lines to .lines.jsonl, t the host UTC time Core received the line's first byte; clean, prompt, include and exclude shape the .lines.jsonl only. Works on a running capture (a line still arriving is left out) or an ended one, until capture_stop or the next capture on the signal drops it. Rewrites both files whole each call. Needs no lease.")]
+    #[tool(description = "Write a background capture to files on this MCP server's machine, via GET /signals/{signal}/capture (embarch-core decision 173): every byte to <dir>/<signal>-<started_utc_ms>-<id>.raw and every line as {t, offset, text} JSON lines to .lines.jsonl, t the host UTC time Core received the line's first byte; clean, prompt, include and exclude shape the .lines.jsonl only. Works on a running capture (a line still arriving is left out) or an ended one, until capture_stop or the next capture on the signal drops it. Rewrites both files whole each call. Needs no lease.")]
     async fn capture_export(
         &self,
         Parameters(CaptureExportParams { signal, dir, id, clean, prompt, include, exclude }): Parameters<CaptureExportParams>,
