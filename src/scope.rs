@@ -295,7 +295,7 @@ pub struct ScopeScreenshotParams {
 pub struct ScopeQueryParams {
     #[schemars(description = INSTRUMENT_HELP)]
     pub instrument: String,
-    #[schemars(description = "One SCPI query on Core's read-only allowlist (*IDN?, *OPC?, *STB?, *ESE?, *SRE?, or a query under :MEASure, :CHANnel<n>, :TIMebase, :TRIGger, :ACQuire, :WAVeform, or :SYSTem:VERSion?, :SYSTem:ERRor:COUNt?), printable ASCII, no `;`. Only a :MEASure query takes parameters, after one space: at most 4 comma-separated tokens, e.g. \":MEASure:ITEM? VPP,CHANnel1\". The terminator is added.")]
+    #[schemars(description = "One SCPI query on Core's read-only allowlist (*IDN?, *OPC?, *STB?, *ESE?, *SRE?, or a query under :MEASure, :CHANnel<n>, :TIMebase, :TRIGger, :ACQuire, :WAVeform, or :SYSTem:VERSion?, :SYSTem:ERRor:COUNt?), printable ASCII, no `;`. Only :MEASure:ITEM? <item>[,<source>[,<source>]] and :MEASure:STATistic:ITEM? <type>,<item>[,<source>[,<source>]] take parameters, after one space, e.g. \":MEASure:ITEM? VPP,CHANnel1\". The terminator is added.")]
     pub line: String,
     #[schemars(description = "The reply is an IEEE 488.2 definite-length block: return its payload base64 instead of a text line.")]
     #[serde(default)]
