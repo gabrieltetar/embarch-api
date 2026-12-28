@@ -123,6 +123,24 @@ pub struct TargetSelection {
     pub extra_arg: Vec<String>,
 }
 
+#[derive(clap::Args, Debug)]
+pub struct CaptureFilterArgs {
+    #[arg(long, help = "Strip ANSI escapes, carriage returns, NULs and the shell prompt; drop lines left empty")]
+    pub clean: bool,
+    #[arg(long, help = "The prompt --clean strips (default \"uart:~$ \")")]
+    pub prompt: Option<String>,
+    #[arg(long, help = "Regex: keep only matching lines, e.g. '<(inf|wrn|err|dbg)>'")]
+    pub include: Option<String>,
+    #[arg(long, help = "Regex: drop matching lines")]
+    pub exclude: Option<String>,
+}
+
+impl CaptureFilterArgs {
+    pub fn query(self, lines: bool) -> Option<embarch_core_client::CaptureLineQuery> {
+        embarch_api::capture_export::line_query(lines, self.clean, self.prompt, self.include, self.exclude)
+    }
+}
+
 /// What `build` and `build-and-flash` take beyond the target (decisions
 /// 102, 103).
 #[derive(clap::Args, Debug)]
@@ -1072,6 +1090,8 @@ pub enum Commands {
         /// Core's default and cap apply.
         #[arg(long)]
         max_bytes: Option<u64>,
+        #[arg(long, conflicts_with = "max_s", help = "Record until the bench lease ends (embarch-core decision 172); needs the lease; --max-bytes is then the disk cap")]
+        until_lease_end: bool,
     },
     /// Print a background capture's text from byte offset --after, and on
     /// stderr the next offset to pass back, the state and any gaps (a USB
@@ -1087,6 +1107,10 @@ pub enum Commands {
         /// The id `capture-start` returned.
         #[arg(long)]
         id: Option<String>,
+        #[command(flatten)]
+        filter: CaptureFilterArgs,
+        #[arg(long, help = "Print complete lines as `<utc> <text>`; implied by any filter flag")]
+        lines: bool,
     },
     /// Stop a background capture and print its final text from --after. The
     /// capture is dropped: the next `capture-read` is a 404.
@@ -1098,6 +1122,24 @@ pub enum Commands {
         limit: Option<u64>,
         #[arg(long)]
         id: Option<String>,
+        #[arg(long, help = "Export it into this directory first, as capture-export does")]
+        export_dir: Option<PathBuf>,
+        #[command(flatten)]
+        filter: CaptureFilterArgs,
+    },
+    #[command(about = "Write a capture's raw bytes and its timestamped lines (JSON lines) into a directory (embarch-core decision 172)")]
+    CaptureExport {
+        signal: String,
+        #[arg(long)]
+        dir: PathBuf,
+        #[arg(long)]
+        id: Option<String>,
+        #[command(flatten)]
+        filter: CaptureFilterArgs,
+        #[arg(long, help = "Keep appending until the capture ends")]
+        follow: bool,
+        #[arg(long, default_value_t = 2000, help = "How often --follow polls Core")]
+        poll_ms: u64,
     },
     /// Run console commands across declared signals while recording others,
     /// and print one timeline of every row (`+ms signal| text`), filtered.

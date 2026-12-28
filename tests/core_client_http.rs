@@ -143,6 +143,10 @@ async fn every_outbound_call_carries_the_bearer_token() {
     let _ = client.signal_capture_start("console", Some(30), None).await;
     let _ = client.signal_capture_read("console", Some(0), None, None).await;
     let _ = client.signal_capture_stop("console", None, None, None).await;
+    let _ = client.signal_capture_start_until_lease_end("console", None).await;
+    let _ = client.signal_capture_read_lines("console", Some(0), None, None, &Default::default()).await;
+    let _ = client.signal_capture_read_raw("console", Some(0), None, None).await;
+    let _ = client.signal_capture_stop_keep("console", None).await;
     let _ = client.mem_read_board(embarch_core_client::Board::Probe("0671FF"), &[(0x2000_0000, 1)]).await;
     let _ = client.core_state_board(embarch_core_client::Board::Probe("0671FF"), false, 8).await;
     let _ = client.set_dev_bench_link_facts(Some("MOCK-BRIDGE-0001"), Some(2), None, false, false, false).await;

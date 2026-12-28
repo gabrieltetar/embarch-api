@@ -123,6 +123,7 @@ const EVERY_SUBCOMMAND: &[&[&str]] = &[
     &["analyzer-capture-stop", "no-such-analyzer"],
     &["capture-read", "no-such-signal"],
     &["capture-stop", "no-such-signal"],
+    &["capture-export", "no-such-signal", "--dir", "no-such-export-dir"],
     &["mem-read", "--range", "0x4002103C"],
     &["core-state", "--halt"],
     &["dev-bench-link", "--interface", "2"],

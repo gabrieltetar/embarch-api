@@ -1150,6 +1150,9 @@ pub struct CaptureStartParams {
     /// Core's default and cap apply.
     #[serde(default)]
     pub max_bytes: Option<u64>,
+    #[serde(default)]
+    #[schemars(description = "Record until the session's bench lease ends (released, expired, idle-released or moved to a Test run) or capture_stop, with no max_s; streamed to a file on Core's machine. Needs the lease (lease_take first). max_bytes is then the disk cap, default and max 1 GiB.")]
+    pub until_lease_end: Option<bool>,
 }
 
 /// `GET /signals/{name}/capture`.
@@ -1165,6 +1168,39 @@ pub struct CaptureReadParams {
     /// The id capture_start returned; an older capture answers 404.
     #[serde(default)]
     pub id: Option<String>,
+    #[serde(default)]
+    #[schemars(description = "Answer complete lines as entries [{t, offset, text}], t the host UTC time the line's first byte arrived; implied by clean, prompt, include or exclude. A line still arriving waits for its newline, so next_offset always starts a line.")]
+    pub lines: Option<bool>,
+    #[serde(default)]
+    #[schemars(description = "Strip ANSI escapes, carriage returns, NULs and the shell prompt; drop lines left empty.")]
+    pub clean: Option<bool>,
+    #[serde(default)]
+    #[schemars(description = "The prompt clean strips, everywhere in a line; default \"uart:~$ \".")]
+    pub prompt: Option<String>,
+    #[serde(default)]
+    #[schemars(description = "Regex: keep only lines that match, e.g. \"<(inf|wrn|err|dbg)>\" for Zephyr log lines. Applied after clean. Port lost/reopened markers always pass.")]
+    pub include: Option<String>,
+    #[serde(default)]
+    #[schemars(description = "Regex: drop lines that match. Applied after include.")]
+    pub exclude: Option<String>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct CaptureExportParams {
+    pub signal: String,
+    #[schemars(description = "Directory on this MCP server's machine; created if missing. Files: <signal>-<started_utc_ms>-<id>.raw (every byte) and .lines.jsonl ({t, offset, text} per line).")]
+    pub dir: String,
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    #[schemars(description = "As capture_read's clean, for the .lines.jsonl file only.")]
+    pub clean: Option<bool>,
+    #[serde(default)]
+    pub prompt: Option<String>,
+    #[serde(default)]
+    pub include: Option<String>,
+    #[serde(default)]
+    pub exclude: Option<String>,
 }
 
 /// `DELETE /signals/{name}/capture`.
@@ -1180,6 +1216,17 @@ pub struct CaptureStopParams {
     /// The id capture_start returned; an older capture answers 404.
     #[serde(default)]
     pub id: Option<String>,
+    #[serde(default)]
+    #[schemars(description = "Before the capture is dropped, export it as capture_export does into this directory; clean, prompt, include and exclude shape its .lines.jsonl.")]
+    pub export_dir: Option<String>,
+    #[serde(default)]
+    pub clean: Option<bool>,
+    #[serde(default)]
+    pub prompt: Option<String>,
+    #[serde(default)]
+    pub include: Option<String>,
+    #[serde(default)]
+    pub exclude: Option<String>,
 }
 
 /// `embarch-core` decision 81's `POST /live/mem-read`.
@@ -2438,36 +2485,66 @@ impl EmbarchApi {
         }
     }
 
-    #[tool(description = "Start recording one declared signal's console in the background, via embarch-core's POST /signals/{signal}/capture (embarch-core decision 92). Returns at once with id and state; take no hardware lock, so signal_exchange on another signal, flash and reset run while it records. Read it with capture_read, end it with capture_stop. One capture per signal (a second start is a 409 naming the first); direct routes only. max_s and max_bytes: Core's defaults and caps apply, an out-of-range value is its 400.")]
+    #[tool(description = "Start recording one declared signal's console in the background, via embarch-core's POST /signals/{signal}/capture (embarch-core decision 92). Returns at once with id and state; take no hardware lock, so signal_exchange on another signal, flash and reset run while it records. Read it with capture_read, end it with capture_stop. One capture per signal (a second start is a 409 naming the first); direct routes only. max_s and max_bytes: Core's defaults and caps apply, an out-of-range value is its 400. until_lease_end: true (embarch-core decision 172) records for as long as the session holds the bench lease instead of max_s, streamed to disk on Core's machine; it ends when the lease is released, expires, idles out or moves to a Test run (a renew keeps it), and stays readable afterwards: no restart loop is needed.")]
     async fn capture_start(
         &self,
-        Parameters(CaptureStartParams { signal, max_s, max_bytes }): Parameters<CaptureStartParams>,
+        Parameters(CaptureStartParams { signal, max_s, max_bytes, until_lease_end }): Parameters<CaptureStartParams>,
     ) -> Result<CallToolResult, McpError> {
-        match self.core.signal_capture_start(&signal, max_s, max_bytes).await {
+        let started = match (until_lease_end.unwrap_or(false), max_s) {
+            (true, Some(_)) => return Self::err_text("capture_start failed: until_lease_end takes no max_s: the lease's end is its cap".to_string()),
+            (true, None) => self.core.signal_capture_start_until_lease_end(&signal, max_bytes).await,
+            (false, _) => self.core.signal_capture_start(&signal, max_s, max_bytes).await,
+        };
+        match started {
             Ok(resp) => Self::ok_json(serde_json::json!(resp)),
             Err(e) => Self::err_text(format!("capture_start failed: {e:#}")),
         }
     }
 
-    #[tool(description = "Read a background capture's text, via GET /signals/{signal}/capture. Offsets are bytes into the capture's stream: pass the reply's next_offset back as `after` to get only what is new (this tool keeps no state). Returns text, next_offset, state (running, reopening, stopped, expired, byte_cap), running, total_bytes and gaps. state reopening with a gaps entry is a USB device re-enumerating (a reset), not a failure: the text holds [embarch: port lost] and [embarch: port reopened] markers and the capture goes on.")]
+    #[tool(description = "Read a background capture's text, via GET /signals/{signal}/capture. Offsets are bytes into the capture's stream: pass the reply's next_offset back as `after` to get only what is new (this tool keeps no state). Returns text, next_offset, state (running, reopening, stopped, expired, byte_cap), running, total_bytes and gaps. state reopening with a gaps entry is a USB device re-enumerating (a reset), not a failure: the text holds [embarch: port lost] and [embarch: port reopened] markers and the capture goes on. lines, clean, prompt, include and exclude (embarch-core decision 172) answer complete lines as entries [{t, offset, text}] with Core's host UTC receive time, filtered, plus dropped (how many the filter removed); next_offset still moves past dropped lines, so a poll gets only what is new.")]
     async fn capture_read(
         &self,
-        Parameters(CaptureReadParams { signal, after, limit, id }): Parameters<CaptureReadParams>,
+        Parameters(CaptureReadParams { signal, after, limit, id, lines, clean, prompt, include, exclude }): Parameters<CaptureReadParams>,
     ) -> Result<CallToolResult, McpError> {
-        match self.core.signal_capture_read(&signal, after, limit, id.as_deref()).await {
+        let query = embarch_api::capture_export::line_query(lines.unwrap_or(false), clean.unwrap_or(false), prompt, include, exclude);
+        let read = match query {
+            Some(q) => self.core.signal_capture_read_lines(&signal, after, limit, id.as_deref(), &q).await,
+            None => self.core.signal_capture_read(&signal, after, limit, id.as_deref()).await,
+        };
+        match read {
             Ok(resp) => Self::ok_json(serde_json::json!(resp)),
             Err(e) => Self::err_text(format!("capture_read failed: {e:#}")),
         }
     }
 
-    #[tool(description = "Stop a background capture and return its final text from `after`, via DELETE /signals/{signal}/capture. The capture is dropped: the next capture_read is a 404. Same reply shape as capture_read.")]
+    #[tool(description = "Stop a background capture and return its final text from `after`, via DELETE /signals/{signal}/capture. The capture is dropped: the next capture_read is a 404. Same reply shape as capture_read. export_dir: first stop it keeping the record, write it as capture_export does, then drop it; the reply is {capture, export}.")]
     async fn capture_stop(
         &self,
-        Parameters(CaptureStopParams { signal, after, limit, id }): Parameters<CaptureStopParams>,
+        Parameters(CaptureStopParams { signal, after, limit, id, export_dir, clean, prompt, include, exclude }): Parameters<CaptureStopParams>,
     ) -> Result<CallToolResult, McpError> {
-        match self.core.signal_capture_stop(&signal, after, limit, id.as_deref()).await {
-            Ok(resp) => Self::ok_json(serde_json::json!(resp)),
+        let Some(dir) = export_dir else {
+            return match self.core.signal_capture_stop(&signal, after, limit, id.as_deref()).await {
+                Ok(resp) => Self::ok_json(serde_json::json!(resp)),
+                Err(e) => Self::err_text(format!("capture_stop failed: {e:#}")),
+            };
+        };
+        let lines = embarch_api::capture_export::line_query(true, clean.unwrap_or(false), prompt, include, exclude).unwrap_or_default();
+        match embarch_api::capture_export::stop_and_export(&self.core, &signal, id.as_deref(), after, limit, std::path::Path::new(&dir), lines).await {
+            Ok(s) => Self::ok_json(serde_json::json!({ "capture": s.capture, "export": s.export })),
             Err(e) => Self::err_text(format!("capture_stop failed: {e:#}")),
+        }
+    }
+
+    #[tool(description = "Write a background capture to files on this MCP server's machine, via GET /signals/{signal}/capture (embarch-core decision 172): every byte to <dir>/<signal>-<started_utc_ms>-<id>.raw and every line as {t, offset, text} JSON lines to .lines.jsonl, t the host UTC time Core received the line's first byte; clean, prompt, include and exclude shape the .lines.jsonl only. Works on a running capture (a line still arriving is left out) or an ended one, until capture_stop or the next capture on the signal drops it. Rewrites both files whole each call. Needs no lease.")]
+    async fn capture_export(
+        &self,
+        Parameters(CaptureExportParams { signal, dir, id, clean, prompt, include, exclude }): Parameters<CaptureExportParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let lines = embarch_api::capture_export::line_query(true, clean.unwrap_or(false), prompt, include, exclude).unwrap_or_default();
+        let req = embarch_api::capture_export::Request { signal: &signal, id: id.as_deref(), dir: std::path::Path::new(&dir), lines, follow: None };
+        match embarch_api::capture_export::run(&self.core, &req).await {
+            Ok(o) => Self::ok_json(embarch_api::capture_export::outcome_json(&o)),
+            Err(e) => Self::err_text(format!("capture_export failed: {e:#}")),
         }
     }
 

@@ -444,17 +444,44 @@ async fn run_command(command: Commands, json: bool, config: Arc<Config>, core: C
         Commands::SignalExchange { name, write, until, timeout_ms, no_newline, port_wait_ms, match_after_echo, clean } => {
             signal_exchange(&core, &name, &write, until.as_deref(), timeout_ms, port_wait_ms, match_after_echo, !no_newline, clean, json).await
         }
-        Commands::CaptureStart { signal, max_s, max_bytes } => {
-            let r = core.signal_capture_start(&signal, max_s, max_bytes).await;
+        Commands::CaptureStart { signal, max_s, max_bytes, until_lease_end } => {
+            let r = if until_lease_end {
+                core.signal_capture_start_until_lease_end(&signal, max_bytes).await
+            } else {
+                core.signal_capture_start(&signal, max_s, max_bytes).await
+            };
             capture_result(&r, "capture-start", false, json)
         }
-        Commands::CaptureRead { signal, after, limit, id } => {
-            let r = core.signal_capture_read(&signal, after, limit, id.as_deref()).await;
+        Commands::CaptureRead { signal, after, limit, id, filter, lines } => {
+            let r = match filter.query(lines) {
+                Some(q) => core.signal_capture_read_lines(&signal, after, limit, id.as_deref(), &q).await,
+                None => core.signal_capture_read(&signal, after, limit, id.as_deref()).await,
+            };
             capture_result(&r, "capture-read", true, json)
         }
-        Commands::CaptureStop { signal, after, limit, id } => {
+        Commands::CaptureStop { signal, after, limit, id, export_dir: None, .. } => {
             let r = core.signal_capture_stop(&signal, after, limit, id.as_deref()).await;
             capture_result(&r, "capture-stop", true, json)
+        }
+        Commands::CaptureStop { signal, after, limit, id, export_dir: Some(dir), filter } => {
+            let lines = filter.query(true).unwrap_or_default();
+            match embarch_api::capture_export::stop_and_export(&core, &signal, id.as_deref(), after, limit, &dir, lines).await {
+                Ok(s) => finish(json, true, serde_json::json!({ "success": true, "capture": s.capture, "export": s.export }), embarch_api::capture_export::outcome_text(&s.export)),
+                Err(e) => error_result(json, format!("capture-stop failed: {e:#}")),
+            }
+        }
+        Commands::CaptureExport { signal, dir, id, filter, follow, poll_ms } => {
+            let req = embarch_api::capture_export::Request {
+                signal: &signal,
+                id: id.as_deref(),
+                dir: &dir,
+                lines: filter.query(true).unwrap_or_default(),
+                follow: follow.then_some(std::time::Duration::from_millis(poll_ms.max(1))),
+            };
+            match embarch_api::capture_export::run(&core, &req).await {
+                Ok(o) => finish(json, true, embarch_api::capture_export::outcome_json(&o), embarch_api::capture_export::outcome_text(&o)),
+                Err(e) => error_result(json, format!("capture-export failed: {e:#}")),
+            }
         }
         Commands::BenchExchange { steps, listen, tail_ms, filters, snapshot, project, poll_ms } => {
             bench_exchange(&core, &config, steps, listen, tail_ms, filters, snapshot, project, poll_ms, json).await
@@ -2087,8 +2114,15 @@ fn capture_result(r: &anyhow::Result<embarch_core_client::SignalCaptureResponse>
         Ok(resp) => {
             if !json {
                 eprintln!(
-                    "{what}: id {} state {} next_offset {} total_bytes {} elapsed_ms {}",
-                    resp.id, resp.state, resp.next_offset, resp.total_bytes, resp.elapsed_ms
+                    "{what}: id {} state {} next_offset {} total_bytes {} elapsed_ms {}{}{}{}",
+                    resp.id,
+                    resp.state,
+                    resp.next_offset,
+                    resp.total_bytes,
+                    resp.elapsed_ms,
+                    if resp.until_lease_end == Some(true) { " until the lease ends" } else { "" },
+                    resp.dropped.map(|d| format!(" dropped {d}")).unwrap_or_default(),
+                    resp.end_reason.as_deref().map(|r| format!(" ({r})")).unwrap_or_default()
                 );
                 for g in &resp.gaps {
                     match g.reopened_at_ms {
@@ -2097,7 +2131,11 @@ fn capture_result(r: &anyhow::Result<embarch_core_client::SignalCaptureResponse>
                     }
                 }
             }
-            let human = if text_only { resp.text.clone() } else { format!("capture started: id {} state {}", resp.id, resp.state) };
+            let text = match &resp.entries {
+                Some(entries) => entries.iter().map(|e| format!("{} {}\n", e.t, e.text)).collect(),
+                None => resp.text.clone(),
+            };
+            let human = if text_only { text } else { format!("capture started: id {} state {}", resp.id, resp.state) };
             finish(json, true, serde_json::json!({ "success": true, "capture": resp }), human)
         }
         Err(e) => error_result(json, format!("{what} failed: {e:#}")),
@@ -3160,7 +3198,7 @@ mod tests {
             .filter(|l| l.trim_start().starts_with(&format!("Command{}::", "s")))
             .count();
         assert_eq!(
-            arms, 79,
+            arms, 81,
             "the subcommand surface changed. Add the new subcommand to \
              `tests/json_surface.rs`'s `EVERY_SUBCOMMAND` (so its `--json` output \
              is checked for `schema_version`) and update this count."

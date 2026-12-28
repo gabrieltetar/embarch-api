@@ -1180,6 +1180,52 @@ struct SignalCaptureRequest {
     max_s: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     max_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    until_lease_end: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct CaptureLineQuery {
+    #[serde(default)]
+    pub clean: bool,
+    #[serde(default)]
+    pub prompt: Option<String>,
+    #[serde(default)]
+    pub include: Option<String>,
+    #[serde(default)]
+    pub exclude: Option<String>,
+}
+
+impl CaptureLineQuery {
+    fn query(&self) -> Vec<(&'static str, String)> {
+        let mut q = vec![("format", "lines".to_string())];
+        if self.clean {
+            q.push(("clean", "true".to_string()));
+        }
+        for (key, value) in [("prompt", &self.prompt), ("include", &self.include), ("exclude", &self.exclude)] {
+            if let Some(v) = value {
+                q.push((key, v.clone()));
+            }
+        }
+        q
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+pub struct CaptureEntry {
+    pub t: String,
+    pub offset: u64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct CaptureRawChunk {
+    pub id: String,
+    pub state: String,
+    pub offset: u64,
+    pub next_offset: u64,
+    pub total_bytes: u64,
+    pub bytes: Vec<u8>,
 }
 
 /// One `gaps` entry of a capture: the port went away (a USB device
@@ -1235,6 +1281,18 @@ pub struct SignalCaptureResponse {
     /// `None`: this Core sent no per-line times, which is not "no lines".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lines: Option<Vec<CaptureLine>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until_lease_end: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entries: Option<Vec<CaptureEntry>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_error: Option<String>,
 }
 
 /// A captured line's first-byte receive time (`embarch-core` decision 94).
@@ -4064,8 +4122,76 @@ impl CoreClient {
         max_bytes: Option<u64>,
     ) -> Result<SignalCaptureResponse> {
         let url = format!("{}/signals/{}/capture", self.base_url().await?, urlencode(name));
-        let body = SignalCaptureRequest { max_s, max_bytes };
+        let body = SignalCaptureRequest { max_s, max_bytes, until_lease_end: None };
         self.send(self.client.post(url).json(&body), self.status_timeout).await
+    }
+
+    pub async fn signal_capture_start_until_lease_end(&self, name: &str, max_bytes: Option<u64>) -> Result<SignalCaptureResponse> {
+        let url = format!("{}/signals/{}/capture", self.base_url().await?, urlencode(name));
+        let body = SignalCaptureRequest { max_s: None, max_bytes, until_lease_end: Some(true) };
+        let resp: SignalCaptureResponse = self.send(self.client.post(url).json(&body), self.status_timeout).await?;
+        if resp.until_lease_end == Some(true) {
+            return Ok(resp);
+        }
+        let stopped = self.signal_capture_stop(name, None, Some(0), Some(&resp.id)).await;
+        Err(anyhow!(
+            "this embarch-core predates until_lease_end (embarch-core decision 172) and started capture {} with its default max_s instead; {}",
+            resp.id,
+            if stopped.is_ok() { "it was stopped".to_string() } else { format!("stop it with capture_stop: {}", stopped.err().map(|e| format!("{e:#}")).unwrap_or_default()) }
+        ))
+    }
+
+    pub async fn signal_capture_read_lines(
+        &self,
+        name: &str,
+        after: Option<u64>,
+        limit: Option<u64>,
+        id: Option<&str>,
+        lines: &CaptureLineQuery,
+    ) -> Result<SignalCaptureResponse> {
+        let url = format!("{}/signals/{}/capture", self.base_url().await?, urlencode(name));
+        let mut query = capture_query(after, limit, id);
+        query.extend(lines.query());
+        let resp: SignalCaptureResponse = self.send(self.client.get(url).query(&query), self.status_timeout).await?;
+        if resp.entries.is_none() {
+            return Err(anyhow!("this embarch-core predates format=lines (embarch-core decision 172): it answered with text and no entries"));
+        }
+        Ok(resp)
+    }
+
+    pub async fn signal_capture_read_raw(&self, name: &str, after: Option<u64>, limit: Option<u64>, id: Option<&str>) -> Result<CaptureRawChunk> {
+        let url = format!("{}/signals/{}/capture", self.base_url().await?, urlencode(name));
+        let mut query = capture_query(after, limit, id);
+        query.push(("format", "raw".to_string()));
+        let response = self.dispatch(self.client.get(url).query(&query), Some(self.status_timeout)).await?;
+        let status = response.status();
+        if !status.is_success() {
+            let body = response.text().await.unwrap_or_else(|_| "<no response body>".to_string());
+            return Err(anyhow!("embarch-core returned {status}: {body}"));
+        }
+        let header = |n: &str| response.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
+        let number = |n: &str| {
+            header(n)
+                .and_then(|v| v.parse::<u64>().ok())
+                .ok_or_else(|| anyhow!("embarch-core's raw capture answer has no {n} header: this Core predates format=raw (embarch-core decision 172)"))
+        };
+        let head = CaptureRawChunk {
+            id: header("x-embarch-capture-id").unwrap_or_default(),
+            state: header("x-embarch-capture-state").unwrap_or_default(),
+            offset: number("x-embarch-capture-offset")?,
+            next_offset: number("x-embarch-capture-next-offset")?,
+            total_bytes: number("x-embarch-capture-total-bytes")?,
+            bytes: Vec::new(),
+        };
+        let bytes = response.bytes().await.context("failed to read embarch-core's response body")?;
+        Ok(CaptureRawChunk { bytes: bytes.to_vec(), ..head })
+    }
+
+    pub async fn signal_capture_stop_keep(&self, name: &str, id: Option<&str>) -> Result<SignalCaptureResponse> {
+        let url = format!("{}/signals/{}/capture", self.base_url().await?, urlencode(name));
+        let mut query = capture_query(None, Some(0), id);
+        query.push(("keep", "true".to_string()));
+        self.send(self.client.delete(url).query(&query), self.status_timeout).await
     }
 
     /// `GET /signals/{name}/capture` — the capture's bytes from `after`
