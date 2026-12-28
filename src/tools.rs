@@ -1165,7 +1165,8 @@ pub struct CaptureReadParams {
     /// Most bytes to return; Core's cap applies.
     #[serde(default)]
     pub limit: Option<u64>,
-    /// The id capture_start returned; an older capture answers 404.
+    /// The id capture_start returned; an older capture answers 404, except an ended
+    /// until_lease_end capture that a later one (a Test run's tap) replaced, kept 24 h.
     #[serde(default)]
     pub id: Option<String>,
     #[serde(default)]
@@ -1213,7 +1214,8 @@ pub struct CaptureStopParams {
     /// Most bytes to return; Core's cap applies.
     #[serde(default)]
     pub limit: Option<u64>,
-    /// The id capture_start returned; an older capture answers 404.
+    /// The id capture_start returned; an older capture answers 404, except an ended
+    /// until_lease_end capture that a later one (a Test run's tap) replaced, kept 24 h.
     #[serde(default)]
     pub id: Option<String>,
     #[serde(default)]

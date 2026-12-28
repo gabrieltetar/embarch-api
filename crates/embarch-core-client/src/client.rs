@@ -4188,8 +4188,15 @@ impl CoreClient {
     }
 
     pub async fn signal_capture_stop_keep(&self, name: &str, id: Option<&str>) -> Result<SignalCaptureResponse> {
+        let head = self.signal_capture_read(name, None, Some(0), id).await?;
+        if head.until_lease_end.is_none() {
+            return Err(anyhow!(
+                "this embarch-core predates DELETE keep=true (embarch-core decision 172): it would stop and drop capture {} and lose its bytes, so nothing was stopped; read it with capture_read, then stop it without export_dir",
+                head.id
+            ));
+        }
         let url = format!("{}/signals/{}/capture", self.base_url().await?, urlencode(name));
-        let mut query = capture_query(None, Some(0), id);
+        let mut query = capture_query(None, Some(0), Some(&head.id));
         query.push(("keep", "true".to_string()));
         self.send(self.client.delete(url).query(&query), self.status_timeout).await
     }

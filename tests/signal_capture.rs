@@ -193,9 +193,28 @@ async fn an_export_writes_the_raw_bytes_and_the_timestamped_lines() {
 }
 
 #[tokio::test]
-async fn a_stop_with_keep_asks_core_to_keep_the_record() {
-    let mock = MockCore::start(Behavior::json_ok(reply("stopped", "", 0, 15))).await;
-    client(&mock).signal_capture_stop_keep("console", Some("cap-1")).await.unwrap();
-    let req = &mock.requests()[0];
-    assert_eq!((req.method.as_str(), req.target.as_str()), ("DELETE", "/signals/console/capture?limit=0&id=cap-1&keep=true"));
+async fn a_stop_with_keep_checks_core_honours_keep_then_asks_for_it() {
+    let mut current = reply("running", "", 0, 15);
+    current["until_lease_end"] = json!(true);
+    let mock = MockCore::start(Behavior::Sequence(vec![Behavior::json_ok(current), Behavior::json_ok(reply("stopped", "", 0, 15))])).await;
+    client(&mock).signal_capture_stop_keep("console", None).await.unwrap();
+    let reqs: Vec<(String, String)> = mock.requests().iter().map(|r| (r.method.clone(), r.target.clone())).collect();
+    assert_eq!(reqs, [
+        ("GET".to_string(), "/signals/console/capture?limit=0".to_string()),
+        ("DELETE".to_string(), "/signals/console/capture?limit=0&id=cap-1&keep=true".to_string()),
+    ]);
+}
+
+#[tokio::test]
+async fn a_stop_with_export_on_an_older_core_stops_nothing_and_says_why() {
+    let old = MockCore::start(Behavior::json_ok(reply("running", "boot\n", 0, 5))).await;
+    let dir = std::env::temp_dir().join(format!("embarch-capture-old-core-{}", std::process::id()));
+    let lines = embarch_api::capture_export::line_query(true, false, None, None, None).unwrap();
+    let e = match embarch_api::capture_export::stop_and_export(&client(&old), "console", None, None, None, &dir, lines).await {
+        Ok(_) => panic!("an older Core must not be stopped for an export"),
+        Err(e) => format!("{e:#}"),
+    };
+    assert!(e.contains("predates DELETE keep=true") && e.contains("nothing was stopped"), "{e}");
+    assert!(old.requests().iter().all(|r| r.method == "GET"), "no DELETE reached the older Core");
+    assert!(!dir.exists());
 }
