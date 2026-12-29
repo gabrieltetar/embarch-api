@@ -11,6 +11,54 @@ pub fn atlas_dir_for(source: &Path) -> Option<PathBuf> {
         .find(|candidate| candidate.join("atlas.toml").is_file())
 }
 
+/// The output folder of a `static` project's build: the nearest one above the
+/// artifact holding a `CMakeCache.txt` (west's default `build/`), else the
+/// artifact's own. `None` for an artifact outside `source` or right at its
+/// top, where no folder is the build's own.
+pub fn static_build_dir(source: &Path, artifact: &Path) -> Option<PathBuf> {
+    let source = source.canonicalize().ok()?;
+    let artifact = artifact.canonicalize().ok()?;
+    let dir = artifact.parent()?;
+    let inside = |d: &&Path| d.starts_with(&source) && *d != source;
+    dir.ancestors()
+        .take_while(inside)
+        .find(|d| d.join("CMakeCache.txt").is_file())
+        .or_else(|| Some(dir).filter(inside))
+        .map(Path::to_path_buf)
+}
+
+/// Leaves the record the atlas asks of a build folder in a `static`
+/// project's, whose log and own record lie in the temp directory (decision
+/// 102), and returns that folder. Nothing is written for a tree without an
+/// atlas.
+pub fn record_static(
+    source: &Path,
+    artifact: &Path,
+    command: &[String],
+    finished_at: u64,
+) -> Option<PathBuf> {
+    let atlas = atlas_dir_for(source)?;
+    let dir = static_build_dir(source, artifact)?;
+    // `<fw>/embarch/atlas`: the atlas compares the tree, not the folder the
+    // command ran in.
+    let tree = atlas.parent()?.parent()?;
+    let record = serde_json::json!({
+        "success": true,
+        "memory": {},
+        "finished_at": finished_at,
+        "source_dir": tree,
+        "command": command.join(" "),
+    });
+    let path = dir.join(crate::build::RECORD_NAME);
+    match std::fs::write(&path, format!("{record}\n")) {
+        Ok(()) => Some(dir),
+        Err(e) => {
+            tracing::warn!("no record for the atlas at {}: {e}", path.display());
+            None
+        }
+    }
+}
+
 pub fn atlas_bin() -> PathBuf {
     std::env::var_os(ATLAS_BIN_ENV)
         .map(PathBuf::from)

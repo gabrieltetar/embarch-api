@@ -4,7 +4,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use embarch_firmware_build::atlas_load::{atlas_dir_for, queue_with};
+use embarch_firmware_build::atlas_load::{atlas_dir_for, queue_with, record_static, static_build_dir};
 
 struct Tmp(PathBuf);
 
@@ -87,4 +87,39 @@ fn no_atlas_means_no_load() {
     std::fs::create_dir_all(&src).unwrap();
     assert_eq!(atlas_dir_for(&src), None);
     assert_eq!(queue_with(Path::new("/bin/true"), &src, tmp.path()), None);
+}
+
+#[test]
+fn a_static_build_leaves_its_record_beside_the_artifact() {
+    let (_tmp, fw, _) = tree("static");
+    let out = fw.join("app/_build");
+    std::fs::create_dir_all(&out).unwrap();
+    let hex = out.join("app.hex");
+    std::fs::write(&hex, "x").unwrap();
+    let command = ["make".to_string(), "-j8".to_string()];
+    let got = record_static(&fw.join("app"), &hex, &command, 1234).expect("an atlas exists");
+    assert_eq!(got, out.canonicalize().unwrap());
+    let said: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(out.join("embarch-build.json")).unwrap()).unwrap();
+    assert_eq!(said["success"], true);
+    assert_eq!(said["finished_at"], 1234);
+    assert_eq!(said["command"], "make -j8");
+    assert_eq!(said["source_dir"], fw.display().to_string());
+}
+
+#[test]
+fn a_static_build_folder_is_west_s_own_and_never_the_source_tree() {
+    let (tmp, fw, build) = tree("folder");
+    let west = fw.join("build/zephyr");
+    std::fs::create_dir_all(&west).unwrap();
+    std::fs::write(west.join("zephyr.elf"), "x").unwrap();
+    std::fs::write(fw.join("build/CMakeCache.txt"), "").unwrap();
+    assert_eq!(static_build_dir(&fw, &west.join("zephyr.elf")), Some(fw.join("build").canonicalize().unwrap()));
+    std::fs::write(fw.join("app.elf"), "x").unwrap();
+    assert_eq!(static_build_dir(&fw, &fw.join("app.elf")), None);
+    std::fs::write(build.join("app.elf"), "x").unwrap();
+    assert_eq!(static_build_dir(&fw, &build.join("app.elf")), None);
+    std::fs::remove_file(fw.join("embarch/atlas/atlas.toml")).unwrap();
+    assert_eq!(record_static(&fw, &west.join("zephyr.elf"), &[], 1), None);
+    assert!(!fw.join("build/embarch-build.json").exists());
+    drop(tmp);
 }

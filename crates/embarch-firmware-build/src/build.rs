@@ -637,11 +637,17 @@ async fn run_build_locked(plan: &BuildPlan, sink: Option<LineSink>) -> Result<Bu
     };
 
     let atlas_load = if record.success {
-        plan.manifest
-            .as_ref()
-            .map(|m| m.dir.clone())
-            .filter(|d| d.is_dir())
-            .and_then(|d| crate::atlas_load::queue(&plan.cwd, &d))
+        match plan.manifest.as_ref().map(|m| m.dir.clone()) {
+            Some(dir) => Some(dir).filter(|d| d.is_dir()),
+            None if artifact_fresh => crate::atlas_load::record_static(
+                &plan.cwd,
+                &artifact_path,
+                &plan.command,
+                record.finished_at,
+            ),
+            None => None,
+        }
+        .and_then(|d| crate::atlas_load::queue(&plan.cwd, &d))
     } else {
         None
     };
